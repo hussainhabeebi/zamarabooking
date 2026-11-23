@@ -1,13 +1,14 @@
 import {
   pgTable, text, boolean, integer, decimal, timestamp, jsonb, uniqueIndex, index,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 import {
   regionEnum, currencyEnum, tenantPlanEnum, tenantStatusEnum, userRoleEnum,
 } from "./enums.js";
 
 export const tenants = pgTable("tenants", {
-  id:             text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:             text("id").primaryKey().default(UUID),
   name:           text("name").notNull(),
   slug:           text("slug").notNull(),                 // skyjet → skyjet.zamrabooking.com
   customDomain:   text("custom_domain"),                  // flights.skyjetagency.com (CNAME)
@@ -86,27 +87,27 @@ export const tenants = pgTable("tenants", {
   onboardingStep:  integer("onboarding_step").notNull().default(0),
   isSetupComplete: boolean("is_setup_complete").notNull().default(false),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   slugIdx:         uniqueIndex("tenants_slug_idx").on(t.slug),
   customDomainIdx: uniqueIndex("tenants_custom_domain_idx").on(t.customDomain),
 }));
 
 export const tenantApiKeys = pgTable("tenant_api_keys", {
-  id:           text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:           text("id").primaryKey().default(UUID),
   tenantId:     text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   name:         text("name").notNull(),
   keyHash:      text("key_hash").notNull(),    // argon2 hash — never stored in plain text
   keyPrefix:    text("key_prefix").notNull(),  // first 8 chars shown in UI ("pmsk_abc1...")
-  scopes:       text("scopes").array().notNull().default(sql`'{}'::text[]`),
+  scopes:       textArray("scopes").notNull().default([]),
 
   isActive:     boolean("is_active").notNull().default(true),
   lastUsedAt:   timestamp("last_used_at", { withTimezone: true }),
   expiresAt:    timestamp("expires_at", { withTimezone: true }),
 
-  createdAt:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:    timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
   revokedAt:    timestamp("revoked_at", { withTimezone: true }),
   revokedById:  text("revoked_by_id"),
 }, (t) => ({
@@ -114,7 +115,7 @@ export const tenantApiKeys = pgTable("tenant_api_keys", {
 }));
 
 export const announcements = pgTable("announcements", {
-  id:         text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:         text("id").primaryKey().default(UUID),
   tenantId:   text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   title:      text("title").notNull(),
@@ -123,12 +124,12 @@ export const announcements = pgTable("announcements", {
   targetRole: userRoleEnum("target_role"),                // null = all roles
   isActive:   boolean("is_active").notNull().default(true),
 
-  createdAt:  timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:  timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
   expiresAt:  timestamp("expires_at", { withTimezone: true }),
 });
 
 export const subscriptionInvoices = pgTable("subscription_invoices", {
-  id:          text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:          text("id").primaryKey().default(UUID),
   tenantId:    text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
@@ -144,20 +145,20 @@ export const subscriptionInvoices = pgTable("subscription_invoices", {
   paymentRef: text("payment_ref"),
   lineItems:  jsonb("line_items").notNull(),
 
-  createdAt:  timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt:  timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:  timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt:  timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 export const webhookConfigs = pgTable("webhook_configs", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   tenantId:  text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   name:      text("name").notNull(),
   url:       text("url").notNull(),
   secret:    text("secret"),     // Used to sign payloads (HMAC-SHA256)
-  events:    text("events").array().notNull(),
+  events:    textArray("events").notNull(),
   isActive:  boolean("is_active").notNull().default(true),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });

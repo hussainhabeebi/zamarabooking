@@ -1,8 +1,8 @@
 // Customer (B2C) wallet ledger: booking bonus, admin credit, wallet payment,
 // refunds and coupon sharing.
 //
-// The Neon HTTP driver has no interactive transactions, so every balance change
-// is a single conditional UPDATE … RETURNING (atomic in Postgres). A debit can
+// D1 has no interactive transactions, so every balance change is a single
+// conditional UPDATE … RETURNING (atomic: D1 runs writes one at a time). A debit can
 // therefore never overdraw even under concurrent requests; the ledger row is
 // written from the returned balance.
 

@@ -28,7 +28,7 @@ test('HTTP quote route enforces signed session, tenant and strict request fields
  const {Hono}=await import('hono');const {checkoutRoutes,signToken}=await import('../src/routes/checkout.js');
  const {bookings,payments}=await import('@zamrabooking/db/schema');const f=fixture();f.review.createdAt=new Date().toISOString();f.booking.id='b1';
  const app=new Hono();let reads=0,writes=0;
- app.use('*',async(c,next)=>{c.set('tenantId','t1');c.set('db',{execute:async()=>{writes++;return {rows:[{id:'b1'}]}},select:()=>({from:(table:any)=>({where:()=>{reads++;const rows=table===bookings?[f.booking]:table===payments?[]:f.passengers;return {limit:async()=>rows,then:(r:any)=>Promise.resolve(rows).then(r)};}})}),update:()=>{throw Error('writes forbidden')},insert:()=>{throw Error('writes forbidden')}});await next();});app.route('/checkout',checkoutRoutes);
+ app.use('*',async(c,next)=>{c.set('tenantId','t1');c.set('db',{all:async()=>{writes++;return [{id:'b1'}]},run:async()=>{writes++;return {}},select:()=>({from:(table:any)=>({where:()=>{reads++;const rows=table===bookings?[f.booking]:table===payments?[]:f.passengers;return {limit:async()=>rows,then:(r:any)=>Promise.resolve(rows).then(r)};}})}),update:()=>{throw Error('writes forbidden')},insert:()=>{throw Error('writes forbidden')}});await next();});app.route('/checkout',checkoutRoutes);
  const secret='local-fixture-not-a-secret', exp=Math.floor(Date.now()/1000)+300;
  const token=await signToken({sub:'b1',tenantId:'t1',exp},secret);
  const env:any={JWT_SECRET:secret,SESSIONS_KV:{get:async(key:string)=>key.startsWith('checkout:')?JSON.stringify({token,used:false}):f.review}};
@@ -45,7 +45,8 @@ test('Nomod starts only after SQL price freeze, blocks stale amounts, and reuses
  const old=global.fetch;t.after(()=>global.fetch=old);let freezeOK=false,frozen=false,calls=0,ledger:any[]=[];
  const booking={id:'b1',status:'PAYMENT_PENDING',totalAmount:'105.00',currency:'INR',heldUntil:null,flightData:{checkoutPriceProtocol:1},contactEmail:'fixture@example.invalid',contactPhone:'0000000000'};
  const db:any={
-   execute:async()=>{frozen=freezeOK;return {rows:freezeOK?[{id:'b1'}]:[]};},
+   all:async()=>{frozen=freezeOK;return freezeOK?[{id:'b1'}]:[];},
+   run:async()=>({}),
    select:()=>({from:(table:any)=>({where:()=>{
      const rows=table===bookings?[booking]:ledger;
      return {limit:async()=>rows,then:(resolve:any)=>Promise.resolve(rows).then(resolve)};

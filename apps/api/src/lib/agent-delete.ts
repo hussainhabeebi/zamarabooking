@@ -33,12 +33,12 @@ export async function deleteAgent(
   const walletIds = wallets.map((w) => w.id);
 
   const [[b], [cm], [sub], [tx]] = await Promise.all([
-    db.select({ n: sql<number>`count(*)::int` }).from(bookings)
+    db.select({ n: sql<number>`count(*)` }).from(bookings)
       .where(staffIds.length ? or(eq(bookings.agentId, a.id), inArray(bookings.userId, staffIds)) : eq(bookings.agentId, a.id)),
-    db.select({ n: sql<number>`count(*)::int` }).from(commissions).where(eq(commissions.agentId, a.id)),
-    db.select({ n: sql<number>`count(*)::int` }).from(agents).where(eq(agents.parentAgentId, a.id)),
+    db.select({ n: sql<number>`count(*)` }).from(commissions).where(eq(commissions.agentId, a.id)),
+    db.select({ n: sql<number>`count(*)` }).from(agents).where(eq(agents.parentAgentId, a.id)),
     walletIds.length
-      ? db.select({ n: sql<number>`count(*)::int` }).from(walletTransactions).where(inArray(walletTransactions.walletAccountId, walletIds))
+      ? db.select({ n: sql<number>`count(*)` }).from(walletTransactions).where(inArray(walletTransactions.walletAccountId, walletIds))
       : Promise.resolve([{ n: 0 }]),
   ]);
   const blockers = [

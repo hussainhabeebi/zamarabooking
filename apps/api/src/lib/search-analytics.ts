@@ -17,6 +17,7 @@
 import { jwtVerify } from "jose";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { searchEvents, siteVisits } from "@zamrabooking/db/schema";
+import { NOW } from "@zamrabooking/db";
 import type { Env } from "../types.js";
 import { cheapestPerAdult } from "./fare-insights.js";
 
@@ -238,7 +239,7 @@ export async function recordSearchEvent(db: Db, ctx: TrackingContext, it: Itiner
     target: [searchEvents.tenantId, searchEvents.dedupeKey],
     set: {
       repeatCount: sql`${searchEvents.repeatCount} + 1`,
-      lastSeenAt: sql`now()`,
+      lastSeenAt: NOW,
       // The latest answer the customer saw.
       outcome: sql`excluded.outcome`, resultCount: sql`excluded.result_count`, lowestFare: sql`excluded.lowest_fare`,
       currency: sql`excluded.currency`, cacheHit: sql`excluded.cache_hit`, supplierSearchId: sql`excluded.supplier_search_id`,
@@ -259,7 +260,7 @@ export async function recordSiteVisit(db: Db, ctx: TrackingContext, path: string
 
 export async function markFareSelected(db: Db, tenantId: string, searchEventId: string) {
   if (!isUuid(searchEventId)) return;
-  await db.update(searchEvents).set({ fareSelectedAt: sql`COALESCE(${searchEvents.fareSelectedAt}, now())` })
+  await db.update(searchEvents).set({ fareSelectedAt: sql`COALESCE(${searchEvents.fareSelectedAt}, ${NOW})` })
     .where(and(eq(searchEvents.tenantId, tenantId), eq(searchEvents.id, searchEventId)));
 }
 
@@ -268,8 +269,8 @@ export const PAID_STATUSES = ["CONFIRMED", "TICKETED", "REISSUED"] as const;
 /** Links a search to the booking made from it. A paid booking already linked is never replaced. */
 export async function linkSearchToBooking(db: Db, tenantId: string, searchEventId: string, bookingId: string) {
   if (!isUuid(searchEventId) || typeof bookingId !== "string" || !bookingId) return;
-  await db.execute(sql`
-    UPDATE search_events se SET booking_id = ${bookingId}
+  await db.run(sql`
+    UPDATE search_events AS se SET booking_id = ${bookingId}
     WHERE se.tenant_id = ${tenantId} AND se.id = ${searchEventId}
       AND (se.booking_id IS NULL OR NOT EXISTS (
         SELECT 1 FROM bookings b WHERE b.id = se.booking_id AND b.status IN ('CONFIRMED', 'TICKETED', 'REISSUED')))`);

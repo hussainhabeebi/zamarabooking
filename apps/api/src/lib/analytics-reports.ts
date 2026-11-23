@@ -18,8 +18,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { ABANDON_WINDOW_HOURS } from "./search-analytics.js";
 
-type Db = { execute: (q: SQL) => Promise<{ rows: unknown[] }> };
-const rowsOf = async <T>(db: Db, q: SQL) => (await db.execute(q)).rows as T[];
+// D1 (SQLite). Timestamps are ISO-8601 UTC text, dates "YYYY-MM-DD" text.
+type Db = { all: <T = unknown>(q: SQL) => Promise<T[]> };
+const rowsOf = <T>(db: Db, q: SQL) => db.all<T>(q);
 
 export const MAX_RANGE_DAYS = 366;
 export const MAX_EXPORT_ROWS = 50_000;
@@ -50,16 +51,30 @@ export function parseFilters(tenantId: string, q: Record<string, string | undefi
   return f;
 }
 
-// India-time day boundaries as timestamps.
-const startOf = (day: string) => `${day}T00:00:00+05:30`;
+// India-time day boundaries as timestamps (ISO UTC, comparable with the stored text).
+const startOf = (day: string) => new Date(Date.parse(`${day}T00:00:00+05:30`)).toISOString();
 const endOf = (day: string) => new Date(Date.parse(`${day}T00:00:00+05:30`) + 86_400_000).toISOString();
+
+const ISO = "'%Y-%m-%dT%H:%M:%fZ'";
+/** A timestamp column/expression moved by an SQLite modifier, e.g. shifted(x, "-1 hour"). */
+const shifted = (expr: SQL, modifier: string) => sql`strftime(${sql.raw(ISO)}, ${expr}, ${modifier})`;
+/** "Now" moved by an SQLite modifier. */
+const nowShifted = (modifier: string) => sql`strftime(${sql.raw(ISO)}, 'now', ${modifier})`;
+/** India-time calendar day of a UTC timestamp. */
+const istDay = (expr: SQL) => sql`date(${expr}, '+330 minutes')`;
+/** First day of the day / week (Monday) / month containing an India-time day. */
+function periodStart(day: SQL, interval: "day" | "week" | "month"): SQL {
+  if (interval === "week") return sql`date(${day}, 'weekday 0', '-6 days')`;
+  if (interval === "month") return sql`date(${day}, 'start of month')`;
+  return sql`date(${day})`;
+}
 
 function searchWhere(f: ReportFilters, alias = "se"): SQL {
   const a = sql.raw(alias);
   const parts: SQL[] = [
     sql`${a}.tenant_id = ${f.tenantId}`,
-    sql`${a}.first_seen_at >= ${startOf(f.from)}::timestamptz`,
-    sql`${a}.first_seen_at < ${endOf(f.to)}::timestamptz`,
+    sql`${a}.first_seen_at >= ${startOf(f.from)}`,
+    sql`${a}.first_seen_at < ${endOf(f.to)}`,
   ];
   if (f.device) parts.push(sql`${a}.device = ${f.device}`);
   if (f.country) parts.push(sql`${a}.country = ${f.country}`);
@@ -70,7 +85,8 @@ function searchWhere(f: ReportFilters, alias = "se"): SQL {
 
 const PAID = (b: string) => sql.raw(`(${b}.status IN ('CONFIRMED','TICKETED','REISSUED','CANCELLED','REFUND_PENDING','REFUNDED')
   AND EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = ${b}.id AND p.status IN ('SUCCESS','PARTIAL_REFUND','REFUNDED')))`);
-const WINDOW = sql.raw(`interval '${ABANDON_WINDOW_HOURS} hours'`);
+const WINDOW_AFTER = `+${ABANDON_WINDOW_HOURS} hours`;
+const WINDOW_BEFORE = `-${ABANDON_WINDOW_HOURS} hours`;
 
 /**
  * Every search in the filter with its status and the booking it led to (own link first, else a
@@ -79,24 +95,28 @@ const WINDOW = sql.raw(`interval '${ABANDON_WINDOW_HOURS} hours'`);
 function classified(f: ReportFilters): SQL {
   return sql`
     WITH se AS (SELECT * FROM search_events se WHERE ${searchWhere(f)}),
-    c AS (
-      SELECT se.*,
-        COALESCE(se.visitor_hash, 'u:' || se.user_id, 'anon:' || se.id) AS who,
-        ob.id AS own_id, (ob.id IS NOT NULL AND ${PAID("ob")}) AS own_paid,
-        alt.id AS alt_id, COALESCE(alt.paid, false) AS alt_paid
-      FROM se
-      LEFT JOIN bookings ob ON ob.id = se.booking_id AND ob.tenant_id = se.tenant_id
-      LEFT JOIN LATERAL (
-        SELECT b.id, ${PAID("b")} AS paid FROM bookings b
-        WHERE b.tenant_id = se.tenant_id AND b.id IS DISTINCT FROM se.booking_id
+    c0 AS (
+      SELECT se.*, (
+        SELECT b.id FROM bookings b
+        WHERE b.tenant_id = se.tenant_id AND b.id IS NOT se.booking_id
           AND b.origin = se.origin AND b.destination = se.destination
-          AND (b.departure_date AT TIME ZONE 'UTC')::date = se.departure_date
-          AND b.created_at >= se.first_seen_at - interval '1 hour' AND b.created_at < se.last_seen_at + ${WINDOW}
+          AND substr(b.departure_date, 1, 10) = se.departure_date
+          AND b.created_at >= ${shifted(sql`se.first_seen_at`, "-1 hour")} AND b.created_at < ${shifted(sql`se.last_seen_at`, WINDOW_AFTER)}
           AND ((se.user_id IS NOT NULL AND b.user_id = se.user_id)
             OR (se.visitor_hash IS NOT NULL AND EXISTS (
               SELECT 1 FROM search_events s2 WHERE s2.tenant_id = se.tenant_id AND s2.booking_id = b.id AND s2.visitor_hash = se.visitor_hash)))
-        ORDER BY 2 DESC, b.created_at LIMIT 1
-      ) alt ON true
+        ORDER BY ${PAID("b")} DESC, b.created_at LIMIT 1
+      ) AS alt_booking_id
+      FROM se
+    ),
+    c AS (
+      SELECT c0.*,
+        COALESCE(c0.visitor_hash, 'u:' || c0.user_id, 'anon:' || c0.id) AS who,
+        ob.id AS own_id, (ob.id IS NOT NULL AND ${PAID("ob")}) AS own_paid,
+        alt.id AS alt_id, COALESCE(alt.id IS NOT NULL AND ${PAID("alt")}, 0) AS alt_paid
+      FROM c0
+      LEFT JOIN bookings ob ON ob.id = c0.booking_id AND ob.tenant_id = c0.tenant_id
+      LEFT JOIN bookings alt ON alt.id = c0.alt_booking_id
     ),
     k AS (
       SELECT c.*,
@@ -106,7 +126,7 @@ function classified(f: ReportFilters): SQL {
           WHEN c.outcome <> 'RESULTS' THEN 'NO_AVAILABILITY'
           WHEN c.own_paid OR c.alt_paid THEN 'BOOKED'
           WHEN c.own_id IS NOT NULL OR c.alt_id IS NOT NULL THEN 'CHECKOUT_UNPAID'
-          WHEN c.last_seen_at > now() - ${WINDOW} THEN 'IN_PROGRESS'
+          WHEN c.last_seen_at > ${nowShifted(WINDOW_BEFORE)} THEN 'IN_PROGRESS'
           ELSE 'ABANDONED'
         END AS status
       FROM c
@@ -118,7 +138,7 @@ const n = (v: unknown) => Number(v ?? 0);
 // ── Overview ──────────────────────────────────────────────────────────────────────
 
 export async function overview(db: Db, f: ReportFilters) {
-  const visitorWhere: SQL[] = [sql`tenant_id = ${f.tenantId}`, sql`day >= ${f.from}::date`, sql`day <= ${f.to}::date`];
+  const visitorWhere: SQL[] = [sql`tenant_id = ${f.tenantId}`, sql`day >= ${f.from}`, sql`day <= ${f.to}`];
   if (f.device) visitorWhere.push(sql`device = ${f.device}`);
   if (f.country) visitorWhere.push(sql`country = ${f.country}`);
   if (f.audience === "guest") visitorWhere.push(sql`user_id IS NULL`);
@@ -157,7 +177,7 @@ export async function websiteBookings(db: Db, f: ReportFilters) {
       count(*) FILTER (WHERE ${PAID("b")} AND b.status IN ('CANCELLED','REFUND_PENDING','REFUNDED')) AS cancelled_after_payment
     FROM bookings b
     WHERE b.tenant_id = ${f.tenantId} AND b.channel = 'B2C_WEB'
-      AND b.created_at >= ${startOf(f.from)}::timestamptz AND b.created_at < ${endOf(f.to)}::timestamptz
+      AND b.created_at >= ${startOf(f.from)} AND b.created_at < ${endOf(f.to)}
     GROUP BY b.currency ORDER BY b.currency`);
   const abandoned = await abandonedCheckouts(db, f, { countOnly: true }) as number;
   return {
@@ -169,15 +189,14 @@ export async function websiteBookings(db: Db, f: ReportFilters) {
 // ── Trends ────────────────────────────────────────────────────────────────────────
 
 export async function trend(db: Db, f: ReportFilters, interval: "day" | "week" | "month") {
-  const unit = sql.raw(`'${interval}'`);
   const searches = await rowsOf<Record<string, string>>(db, sql`${classified(f)}
-    SELECT to_char(date_trunc(${unit}, first_seen_at AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM-DD') AS period,
+    SELECT ${periodStart(istDay(sql`first_seen_at`), interval)} AS period,
       count(*) AS searches, count(DISTINCT who) AS searchers, count(DISTINCT paid_booking_id) AS paid_bookings,
       count(*) FILTER (WHERE status = 'ABANDONED') AS abandoned
     FROM k GROUP BY 1 ORDER BY 1`);
   const visitors = await rowsOf<Record<string, string>>(db, sql`
-    SELECT to_char(date_trunc(${unit}, day::timestamp), 'YYYY-MM-DD') AS period, count(DISTINCT visitor_hash) AS visitors
-    FROM site_visits WHERE tenant_id = ${f.tenantId} AND day >= ${f.from}::date AND day <= ${f.to}::date GROUP BY 1 ORDER BY 1`);
+    SELECT ${periodStart(sql`day`, interval)} AS period, count(DISTINCT visitor_hash) AS visitors
+    FROM site_visits WHERE tenant_id = ${f.tenantId} AND day >= ${f.from} AND day <= ${f.to} GROUP BY 1 ORDER BY 1`);
   const byPeriod = new Map<string, { period: string; visitors: number; searches: number; searchers: number; paidBookings: number; abandoned: number }>();
   const row = (p: string) => byPeriod.get(p) ?? byPeriod.set(p, { period: p, visitors: 0, searches: 0, searchers: 0, paidBookings: 0, abandoned: 0 }).get(p)!;
   for (const r of visitors) row(r.period).visitors = n(r.visitors);
@@ -207,7 +226,7 @@ export async function sectors(db: Db, f: ReportFilters) {
   const allBookings = await rowsOf<Record<string, string>>(db, sql`
     SELECT b.origin, b.destination, count(*) AS paid FROM bookings b
     WHERE b.tenant_id = ${f.tenantId} AND b.channel = 'B2C_WEB' AND ${PAID("b")}
-      AND b.created_at >= ${startOf(f.from)}::timestamptz AND b.created_at < ${endOf(f.to)}::timestamptz
+      AND b.created_at >= ${startOf(f.from)} AND b.created_at < ${endOf(f.to)}
     GROUP BY 1, 2`);
   const rev = new Map<string, Record<string, number>>();
   for (const r of revenue) {
@@ -239,7 +258,7 @@ export async function airports(db: Db, f: ReportFilters) {
 
 export async function travelDates(db: Db, f: ReportFilters) {
   const dates = await rowsOf<Record<string, string>>(db, sql`${classified(f)}
-    SELECT to_char(departure_date, 'YYYY-MM-DD') AS departure_date, count(*) AS searches, count(DISTINCT who) AS searchers,
+    SELECT departure_date, count(*) AS searches, count(DISTINCT who) AS searchers,
       count(DISTINCT paid_booking_id) AS paid_bookings, round(avg(lowest_fare) FILTER (WHERE currency = 'INR')) AS avg_lowest_inr
     FROM k GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 500`);
   const leadTime = await rowsOf<Record<string, string>>(db, sql`${classified(f)}
@@ -247,7 +266,7 @@ export async function travelDates(db: Db, f: ReportFilters) {
         WHEN d <= 3 THEN '0-3 days' WHEN d <= 7 THEN '4-7 days' WHEN d <= 14 THEN '8-14 days'
         WHEN d <= 30 THEN '15-30 days' WHEN d <= 60 THEN '31-60 days' ELSE '61+ days' END AS bucket,
       min(d) AS sort, count(*) AS searches, count(DISTINCT paid_booking_id) AS paid_bookings
-    FROM (SELECT k.*, GREATEST(0, departure_date - (first_seen_at AT TIME ZONE 'Asia/Kolkata')::date) AS d FROM k) x
+    FROM (SELECT k.*, max(0, CAST(julianday(departure_date) - julianday(${istDay(sql`first_seen_at`)}) AS INTEGER)) AS d FROM k) x
     GROUP BY 1 ORDER BY 2`);
   return {
     dates: dates.map((r) => ({ departureDate: r.departure_date, searches: n(r.searches), searchers: n(r.searchers), paidBookings: n(r.paid_bookings), avgLowestInr: r.avg_lowest_inr === null ? null : n(r.avg_lowest_inr) })),
@@ -260,7 +279,7 @@ export async function travelDates(db: Db, f: ReportFilters) {
 export const SEARCH_STATUSES = ["BOOKED", "CHECKOUT_UNPAID", "IN_PROGRESS", "ABANDONED", "NO_AVAILABILITY"] as const;
 
 export async function searchHistory(db: Db, f: ReportFilters, opts: { status?: string; origin?: string; destination?: string; page?: number; limit?: number; customers: boolean }) {
-  const where: SQL[] = [sql`true`];
+  const where: SQL[] = [sql`1`];
   if (opts.status && (SEARCH_STATUSES as readonly string[]).includes(opts.status)) where.push(sql`k.status = ${opts.status}`);
   if (opts.origin && /^[A-Z]{3}$/.test(opts.origin)) where.push(sql`k.origin = ${opts.origin}`);
   if (opts.destination && /^[A-Z]{3}$/.test(opts.destination)) where.push(sql`k.destination = ${opts.destination}`);
@@ -269,15 +288,24 @@ export async function searchHistory(db: Db, f: ReportFilters, opts: { status?: s
   const customer = opts.customers ? sql`, u.name AS customer_name, u.email AS customer_email, u.phone AS customer_phone` : sql``;
   const rows = await rowsOf<Record<string, unknown>>(db, sql`${classified(f)}
     SELECT k.id, k.first_seen_at, k.last_seen_at, k.repeat_count, k.trip_type, k.origin, k.destination,
-      to_char(k.departure_date, 'YYYY-MM-DD') AS departure_date, to_char(k.return_date, 'YYYY-MM-DD') AS return_date, k.legs,
+      k.departure_date, k.return_date, k.legs,
       k.adults, k.children, k.infants, k.cabin_class, k.fare_type, k.outcome, k.result_count, k.lowest_fare, k.currency,
       k.device, k.country, k.status, k.fare_selected_at, k.any_booking_id AS booking_id, k.paid_booking_id,
-      (k.user_id IS NOT NULL) AS signed_in, left(k.visitor_hash, 8) AS visitor ${customer}
+      (k.user_id IS NOT NULL) AS signed_in, substr(k.visitor_hash, 1, 8) AS visitor ${customer}
     FROM k ${opts.customers ? sql`LEFT JOIN users u ON u.id = k.user_id AND u.tenant_id = k.tenant_id` : sql``}
     WHERE ${sql.join(where, sql` AND `)}
     ORDER BY k.first_seen_at DESC, k.id
     LIMIT ${limit + 1} OFFSET ${offset}`);
-  return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
+  return { rows: rows.slice(0, limit).map(sqliteRow), hasMore: rows.length > limit };
+}
+
+// SQLite returns booleans as 0/1, JSON as text and money as numbers; give callers what Postgres gave.
+function sqliteRow(r: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...r };
+  if ("signed_in" in out) out.signed_in = Boolean(out.signed_in);
+  if (typeof out.legs === "string") { try { out.legs = JSON.parse(out.legs); } catch { /* keep text */ } }
+  for (const k of ["lowest_fare", "total_amount"]) if (typeof out[k] === "number") out[k] = (out[k] as number).toFixed(2);
+  return out;
 }
 
 // ── Abandoned checkouts ──────────────────────────────────────────────────────────
@@ -286,15 +314,15 @@ export async function abandonedCheckouts(db: Db, f: ReportFilters, opts: { custo
   const base = sql`
     FROM bookings b
     WHERE b.tenant_id = ${f.tenantId} AND b.channel = 'B2C_WEB'
-      AND b.created_at >= ${startOf(f.from)}::timestamptz AND b.created_at < ${endOf(f.to)}::timestamptz
-      AND b.created_at < now() - ${WINDOW}
+      AND b.created_at >= ${startOf(f.from)} AND b.created_at < ${endOf(f.to)}
+      AND b.created_at < ${nowShifted(WINDOW_BEFORE)}
       AND NOT ${PAID("b")}
       AND b.status IN ('HELD','PAYMENT_PENDING','PAYMENT_FAILED','CANCELLED')
       AND NOT EXISTS (
         SELECT 1 FROM bookings b2
         WHERE b2.tenant_id = b.tenant_id AND b2.id <> b.id AND b2.created_at > b.created_at
           AND b2.origin = b.origin AND b2.destination = b.destination
-          AND (b2.departure_date AT TIME ZONE 'UTC')::date = (b.departure_date AT TIME ZONE 'UTC')::date
+          AND substr(b2.departure_date, 1, 10) = substr(b.departure_date, 1, 10)
           AND ((b.user_id IS NOT NULL AND b2.user_id = b.user_id)
             OR (b.contact_email IS NOT NULL AND lower(b2.contact_email) = lower(b.contact_email))
             OR (b.contact_phone IS NOT NULL AND b2.contact_phone = b.contact_phone))
@@ -308,7 +336,7 @@ export async function abandonedCheckouts(db: Db, f: ReportFilters, opts: { custo
   const contact = opts.customers ? sql`, b.contact_email, b.contact_phone, u.name AS customer_name` : sql``;
   const rows = await rowsOf<Record<string, unknown>>(db, sql`
     SELECT b.id AS booking_id, b.created_at, b.status, b.trip_type, b.origin, b.destination,
-      to_char(b.departure_date AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS departure_date,
+      substr(b.departure_date, 1, 10) AS departure_date,
       b.adult_count, b.child_count, b.infant_count, b.total_amount, b.currency, b.supplier,
       (b.user_id IS NOT NULL) AS signed_in,
       (SELECT se.id FROM search_events se WHERE se.booking_id = b.id AND se.tenant_id = b.tenant_id LIMIT 1) AS search_event_id
@@ -317,15 +345,14 @@ export async function abandonedCheckouts(db: Db, f: ReportFilters, opts: { custo
     ${opts.customers ? sql`LEFT JOIN users u ON u.id = b.user_id AND u.tenant_id = b.tenant_id` : sql``}
     ORDER BY b.created_at DESC, b.id
     LIMIT ${limit + 1} OFFSET ${offset}`);
-  return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
+  return { rows: rows.slice(0, limit).map(sqliteRow), hasMore: rows.length > limit };
 }
 
 // ── Revenue ───────────────────────────────────────────────────────────────────────
 
 export async function revenue(db: Db, f: ReportFilters, interval: "day" | "week" | "month") {
-  const unit = sql.raw(`'${interval}'`);
   const byPeriod = await rowsOf<Record<string, string>>(db, sql`
-    SELECT to_char(date_trunc(${unit}, b.created_at AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM-DD') AS period, b.currency,
+    SELECT ${periodStart(istDay(sql`b.created_at`), interval)} AS period, b.currency,
       count(*) AS paid_bookings,
       COALESCE(sum(b.total_amount) FILTER (WHERE b.status IN ('CONFIRMED','TICKETED','REISSUED')), 0) AS revenue,
       COALESCE(sum(b.markup) FILTER (WHERE b.status IN ('CONFIRMED','TICKETED','REISSUED')), 0) AS markup,
@@ -335,7 +362,7 @@ export async function revenue(db: Db, f: ReportFilters, interval: "day" | "week"
       SELECT b.*, (SELECT COALESCE(sum(p.refunded_amount), 0) FROM payments p WHERE p.booking_id = b.id) AS refunded
       FROM bookings b
       WHERE b.tenant_id = ${f.tenantId} AND b.channel = 'B2C_WEB' AND ${PAID("b")}
-        AND b.created_at >= ${startOf(f.from)}::timestamptz AND b.created_at < ${endOf(f.to)}::timestamptz
+        AND b.created_at >= ${startOf(f.from)} AND b.created_at < ${endOf(f.to)}
     ) b
     GROUP BY 1, 2 ORDER BY 1, 2`);
   const bySector = await rowsOf<Record<string, string>>(db, sql`
@@ -343,7 +370,7 @@ export async function revenue(db: Db, f: ReportFilters, interval: "day" | "week"
       COALESCE(sum(b.total_amount) FILTER (WHERE b.status IN ('CONFIRMED','TICKETED','REISSUED')), 0) AS revenue
     FROM bookings b
     WHERE b.tenant_id = ${f.tenantId} AND b.channel = 'B2C_WEB' AND ${PAID("b")}
-      AND b.created_at >= ${startOf(f.from)}::timestamptz AND b.created_at < ${endOf(f.to)}::timestamptz
+      AND b.created_at >= ${startOf(f.from)} AND b.created_at < ${endOf(f.to)}
     GROUP BY 1, 2, 3 ORDER BY 5 DESC, 4 DESC`);
   return {
     byPeriod: byPeriod.map((r) => ({ period: r.period, currency: r.currency, paidBookings: n(r.paid_bookings), revenue: n(r.revenue), markup: n(r.markup), cancelledAfterPayment: n(r.cancelled_after_payment), refunded: n(r.refunded) })),

@@ -237,7 +237,7 @@ export async function assertAgentCanBook(env: Env, db: Db, tenantId: string, age
   if (credit.overdue) throw new AgentBlocked(`Your credit of ${money(credit.creditUsed, "INR")} was due on ${new Date(credit.dueAt!).toLocaleDateString("en-IN")}. Please top up to continue booking.`, "CREDIT_OVERDUE");
 
   const hourAgo = new Date(Date.now() - 3600_000);
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(bookings)
+  const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(bookings)
     .where(and(eq(bookings.agentId, agentId), gte(bookings.createdAt, hourAgo)));
   if (n >= program.maxBookingsPerHour) throw new AgentBlocked(`Booking limit reached (${program.maxBookingsPerHour} per hour). Please try again later or contact support.`, "VELOCITY_LIMIT");
 
@@ -245,7 +245,7 @@ export async function assertAgentCanBook(env: Env, db: Db, tenantId: string, age
     const dayAgo = new Date(Date.now() - 86_400_000);
     const recent = await db.select({ id: bookings.id, status: bookings.status }).from(bookings)
       .where(and(eq(bookings.agentId, agentId), eq(bookings.origin, trip.origin), eq(bookings.destination, trip.destination),
-        sql`${bookings.departureDate}::date = ${trip.departureDate}::date`, gte(bookings.createdAt, dayAgo),
+        sql`substr(${bookings.departureDate}, 1, 10) = substr(${trip.departureDate}, 1, 10)`, gte(bookings.createdAt, dayAgo),
         inArray(bookings.status, ["HELD", "PAYMENT_PENDING", "CONFIRMED", "TICKETED"])));
     if (recent.length) {
       const { bookingPassengers } = await import("@zamrabooking/db/schema");
@@ -293,7 +293,7 @@ export async function settleAgentBooking(env: Env, db: Db, booking: { id: string
 
 export async function monthlySales(db: Db, agentId: string, now = new Date()) {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const [row] = await db.select({ total: sql<string>`coalesce(sum(${bookings.totalAmount}), 0)` }).from(bookings)
+  const [row] = await db.select({ total: sql<string>`coalesce(sum(${bookings.totalAmount}), 0)`.mapWith(String) }).from(bookings)
     .where(and(eq(bookings.agentId, agentId), gte(bookings.createdAt, start), inArray(bookings.status, ["CONFIRMED", "TICKETED"])));
   return Number(row?.total ?? 0);
 }

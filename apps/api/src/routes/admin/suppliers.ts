@@ -52,7 +52,7 @@ suppliersAdminRoutes.get("/status", async (c) => {
   monthStart.setUTCHours(0, 0, 0, 0);
   const errors = await db.select({
     supplier:  supplierApiLogs.supplier,
-    count:     sql<number>`count(*)::int`,
+    count:     sql<number>`count(*)`,
     lastError: sql<string>`max(${supplierApiLogs.createdAt})`,
   }).from(supplierApiLogs)
     .where(and(eq(supplierApiLogs.tenantId, tenantId), eq(supplierApiLogs.level, "ERROR"), gte(supplierApiLogs.createdAt, monthStart)))

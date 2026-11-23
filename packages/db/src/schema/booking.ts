@@ -1,6 +1,7 @@
 import {
   pgTable, text, boolean, integer, decimal, timestamp, jsonb, index,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 import { tenants } from "./tenant.js";
 import { users } from "./user.js";
@@ -11,7 +12,7 @@ import {
 } from "./enums.js";
 
 export const bookings = pgTable("bookings", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id),
 
   // Booker identity — one of these is set
@@ -52,7 +53,7 @@ export const bookings = pgTable("bookings", {
   supplierBookingRef: text("supplier_booking_ref"),
   supplierSessionId:  text("supplier_session_id"),  // For session-based auth flows
   pnr:               text("pnr"),
-  ticketNumbers:     text("ticket_numbers").array().notNull().default(sql`'{}'::text[]`),
+  ticketNumbers:     textArray("ticket_numbers").notNull().default([]),
 
   // GST (India domestic)
   gstApplicable: boolean("gst_applicable").notNull().default(false),
@@ -80,8 +81,8 @@ export const bookings = pgTable("bookings", {
   userAgent:     text("user_agent"),
   whatsappPhone: text("whatsapp_phone"),  // Set when channel = WHATSAPP_BOT
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
   // Set once the ₹50 customer booking bonus is credited (guards against double credit)
   walletBonusCreditedAt: timestamp("wallet_bonus_credited_at", { withTimezone: true }),
 }, (t) => ({
@@ -92,7 +93,7 @@ export const bookings = pgTable("bookings", {
 }));
 
 export const bookingPassengers = pgTable("booking_passengers", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   bookingId: text("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
 
   passengerType: text("passenger_type").notNull(),  // ADULT | CHILD | INFANT
@@ -111,11 +112,11 @@ export const bookingPassengers = pgTable("booking_passengers", {
   seatNumber:   text("seat_number"),
   mealCode:     text("meal_code"),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 export const cancellationRequests = pgTable("cancellation_requests", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   bookingId: text("booking_id").notNull().references(() => bookings.id),
 
   reason:          text("reason"),
@@ -126,14 +127,14 @@ export const cancellationRequests = pgTable("cancellation_requests", {
   tenantPenalty:   decimal("tenant_penalty",   { precision: 14, scale: 2 }),
   refundAmount:    decimal("refund_amount",     { precision: 14, scale: 2 }),
 
-  requestedAt:   timestamp("requested_at",   { withTimezone: true }).notNull().defaultNow(),
+  requestedAt:   timestamp("requested_at",   { withTimezone: true }).notNull().default(NOW),
   processedAt:   timestamp("processed_at",   { withTimezone: true }),
   processedById: text("processed_by_id"),
   notes:         text("notes"),
 });
 
 export const reissueRequests = pgTable("reissue_requests", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   bookingId: text("booking_id").notNull().references(() => bookings.id),
 
   newDepartureDate: timestamp("new_departure_date", { withTimezone: true }),
@@ -149,14 +150,14 @@ export const reissueRequests = pgTable("reissue_requests", {
   tenantPenalty:    decimal("tenant_penalty",    { precision: 14, scale: 2 }),
   totalDue:         decimal("total_due",         { precision: 14, scale: 2 }),
 
-  requestedAt:   timestamp("requested_at",   { withTimezone: true }).notNull().defaultNow(),
+  requestedAt:   timestamp("requested_at",   { withTimezone: true }).notNull().default(NOW),
   processedAt:   timestamp("processed_at",   { withTimezone: true }),
   processedById: text("processed_by_id"),
 });
 
 // Post-booking changes requested with the supplier (currently TripJack cancellations).
 export const bookingAmendments = pgTable("booking_amendments", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   tenantId:  text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   bookingId: text("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
   userId:    text("user_id").references(() => users.id),
@@ -178,12 +179,12 @@ export const bookingAmendments = pgTable("booking_amendments", {
   lastSupplierResponse: jsonb("last_supplier_response"),
   adminNote:     text("admin_note"),
   lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 export const supportRequests = pgTable("support_requests", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   tenantId:  text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   userId:    text("user_id").references(() => users.id),
   bookingId: text("booking_id").references(() => bookings.id, { onDelete: "set null" }),
@@ -193,6 +194,6 @@ export const supportRequests = pgTable("support_requests", {
   contactPhone: text("contact_phone"),
   status:    text("status").notNull().default("OPEN"),  // OPEN | IN_PROGRESS | RESOLVED | CLOSED
   adminNote: text("admin_note"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });

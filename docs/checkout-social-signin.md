@@ -4,7 +4,7 @@ Checkout opens directly to traveller details, without an automatic fare-review b
 
 ## Deployment
 
-The API deployment requires GitHub Actions `DATABASE_URL` and a successful `0003_customer_social_signin.sql` migration. The migration adds optional social identity columns and a short-lived challenge table. It must finish before deploying the API, including when enabling no social providers.
+The social identity columns and the short-lived challenge table are part of the D1 schema (`packages/db/drizzle/d1`, see [d1-database.md](d1-database.md)); D1 migrations must be applied before deploying the API.
 
 Configure these API Worker secrets/settings to enable customer sign-in:
 

@@ -1,19 +1,15 @@
-// POST /api/search end to end (real PostgreSQL via PGlite, Akbar mocked — no live calls):
+// POST /api/search end to end (SQLite D1 stand-in, Akbar mocked — no live calls):
 // markup rules and manual fares are read WHILE Akbar searches, results and prices are unchanged,
 // and the answer carries the Server-Timing breakdown (prep / suppliers / after / Akbar steps).
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
+import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
 import { Hono } from "hono";
 import * as schema from "@zamrabooking/db/schema";
 import { searchRoutes } from "../src/routes/search.js";
 
-const MIGRATIONS = new URL("../../../packages/db/drizzle/migrations/", import.meta.url);
-const migrationSql = (f: string) => readFileSync(new URL(f, MIGRATIONS), "utf8").replace(/CREATE EXTENSION[^;]*;/gi, "");
 const T = "tenant-search-timing";
-let pg: PGlite;
+let pg: TestSql;
 let db: any;
 
 function memoryKv(init: Record<string, unknown> = {}) {
@@ -28,9 +24,7 @@ function memoryKv(init: Record<string, unknown> = {}) {
 }
 
 before(async () => {
-  pg = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) await pg.exec(migrationSql(f));
-  db = drizzle(pg, { schema });
+  ({ db, pg } = createTestDb());
   await pg.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Timing test', 'timing-test')`, [T]);
   await db.insert(schema.markupRules).values({ tenantId: T, name: "Default", markupType: "FLAT_PER_PAX", markupValue: "400", priority: 0, isActive: true });
   await db.insert(schema.manualFares).values({

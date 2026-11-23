@@ -1,6 +1,7 @@
 import {
   pgTable, text, boolean, integer, decimal, timestamp, jsonb, uniqueIndex, index, date,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 import { tenants } from "./tenant.js";
 import { agents } from "./agent.js";
@@ -11,7 +12,7 @@ import {
 // Per-tenant supplier credential mapping
 // null credentials = inherit platform-level Riya/Tripjack contracts
 export const tenantSupplierConfigs = pgTable("tenant_supplier_configs", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   supplier:  supplierNameEnum("supplier").notNull(),
@@ -30,15 +31,15 @@ export const tenantSupplierConfigs = pgTable("tenant_supplier_configs", {
   callsThisMonth: integer("calls_this_month").notNull().default(0),
   callsLimit:     integer("calls_limit"),  // null = unlimited
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   tenantSupplierIdx: uniqueIndex("tenant_supplier_configs_idx").on(t.tenantId, t.supplier),
 }));
 
 // Markup rules — evaluated in priority order for each fare shown
 export const markupRules = pgTable("markup_rules", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   // null agentId = tenant-wide default; set = agent-specific override
@@ -63,13 +64,13 @@ export const markupRules = pgTable("markup_rules", {
   isActive:  boolean("is_active").notNull().default(true),
   priority:  integer("priority").notNull().default(0),  // Higher = evaluated first
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 // Promo codes (tenant-scoped)
 export const promoCodes = pgTable("promo_codes", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   code:        text("code").notNull(),
@@ -85,22 +86,22 @@ export const promoCodes = pgTable("promo_codes", {
   perUserLimit: integer("per_user_limit").notNull().default(1),
 
   // Applicability filters
-  applicableOn: text("applicable_on").array().notNull().default(sql`'{}'::text[]`),  // ONEWAY|ROUNDTRIP|MULTICITY
-  airlines:     text("airlines").array().notNull().default(sql`'{}'::text[]`),        // empty = all
-  routes:       text("routes").array().notNull().default(sql`'{}'::text[]`),          // ["BOM-DXB"]
+  applicableOn: textArray("applicable_on").notNull().default([]),  // ONEWAY|ROUNDTRIP|MULTICITY
+  airlines:     textArray("airlines").notNull().default([]),        // empty = all
+  routes:       textArray("routes").notNull().default([]),          // ["BOM-DXB"]
 
   validFrom: timestamp("valid_from", { withTimezone: true }).notNull(),
   validTo:   timestamp("valid_to",   { withTimezone: true }).notNull(),
   isActive:  boolean("is_active").notNull().default(true),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   tenantCodeIdx: uniqueIndex("promo_codes_tenant_code_idx").on(t.tenantId, t.code),
 }));
 
 // TripJack / supplier API call logs — retained 90 days for error analysis
 export const supplierApiLogs = pgTable("supplier_api_logs", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   tenantId:  text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   supplier:   supplierNameEnum("supplier").notNull(),
@@ -116,7 +117,7 @@ export const supplierApiLogs = pgTable("supplier_api_logs", {
   errorMessage:   text("error_message"),
   durationMs:     integer("duration_ms"),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   tenantTimeIdx: index("supplier_api_logs_tenant_time_idx").on(t.tenantId, t.createdAt),
   levelIdx:      index("supplier_api_logs_level_idx").on(t.tenantId, t.level, t.createdAt),
@@ -124,7 +125,7 @@ export const supplierApiLogs = pgTable("supplier_api_logs", {
 
 // Leadvyne / WhatsApp bot integration config (per tenant, per environment)
 export const leadvyneConfigs = pgTable("leadvyne_configs", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   environment:     text("environment").notNull().default("production"),  // staging | production
@@ -148,15 +149,15 @@ export const leadvyneConfigs = pgTable("leadvyne_configs", {
   showSerpDisclaimer: boolean("show_serp_disclaimer").notNull().default(true),
   isActive:           boolean("is_active").notNull().default(true),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   tenantEnvIdx: uniqueIndex("leadvyne_configs_tenant_env_idx").on(t.tenantId, t.environment),
 }));
 
 // Raw supplier API exchanges (request + response files in R2) for certification logs.
 export const supplierExchanges = pgTable("supplier_exchanges", {
-  id:          text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:          text("id").primaryKey().default(UUID),
   tenantId:    text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   bookingId:   text("booking_id"),
   searchId:    text("search_id"),
@@ -170,14 +171,14 @@ export const supplierExchanges = pgTable("supplier_exchanges", {
   requestKey:  text("request_key").notNull(),
   responseKey: text("response_key"),
   startedAt:   timestamp("started_at", { withTimezone: true }).notNull(),
-  createdAt:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:   timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 // Fares Zamra sells from its own price list: typed in Admin (source ADMIN) or
 // synced from a published Google Sheet (source SHEET, replaced on every sync).
 // Booked and paid online; staff issue the ticket and enter the PNR in Admin.
 export const manualFares = pgTable("manual_fares", {
-  id:               text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:               text("id").primaryKey().default(UUID),
   tenantId:         text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   source:           text("source").notNull().default("ADMIN"),
   travelDate:       date("travel_date").notNull(),
@@ -211,8 +212,8 @@ export const manualFares = pgTable("manual_fares", {
   minPax:           integer("min_pax").notNull().default(1),
   maxPax:           integer("max_pax"),                                   // null = up to the seats left
   seatsTotal:       integer("seats_total"),
-  createdAt:        timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt:        timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:        timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt:        timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   routeIdx: index("manual_fares_route_idx").on(t.tenantId, t.origin, t.destination, t.travelDate),
 }));
@@ -222,7 +223,7 @@ export const manualFares = pgTable("manual_fares", {
 // expires unpaid or the booking is cancelled. OVERSOLD: paid after its hold was released and
 // the seats were gone by then (staff must resolve it).
 export const manualFareSeatHolds = pgTable("manual_fare_seat_holds", {
-  id:            text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:            text("id").primaryKey().default(UUID),
   tenantId:      text("tenant_id").notNull(),
   manualFareId:  text("manual_fare_id").notNull(),
   bookingId:     text("booking_id").notNull().unique(),
@@ -232,8 +233,8 @@ export const manualFareSeatHolds = pgTable("manual_fare_seat_holds", {
   soldAt:        timestamp("sold_at", { withTimezone: true }),
   releasedAt:    timestamp("released_at", { withTimezone: true }),
   releaseReason: text("release_reason"),
-  createdAt:     timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt:     timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:     timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt:     timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   fareIdx:   index("manual_fare_seat_holds_fare_idx").on(t.tenantId, t.manualFareId, t.status),
   statusIdx: index("manual_fare_seat_holds_status_idx").on(t.status, t.expiresAt),

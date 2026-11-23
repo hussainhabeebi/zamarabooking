@@ -1,12 +1,10 @@
 // Per-passenger, once-per-journey markup (lib/markup.ts) and its use in search, checkout, group fares
 // and the Partner API. Rules as configured for Zamra: all airlines ₹400 per passenger, Oman Air (WY)
-// and Saudia (SV) ₹600 per passenger instead. Checkout runs on a real PostgreSQL engine (PGlite) with
+// and Saudia (SV) ₹600 per passenger instead. Checkout runs on a SQLite (D1 stand-in) with
 // the repository's migrations; no supplier is called, nothing is paid.
 import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
+import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
 import { Hono } from "hono";
 import * as schema from "@zamrabooking/db/schema";
 import { applyMarkup, isJourneyContinuation, markupAmount, paxTotal, priceSearchFares } from "../src/lib/markup.js";
@@ -95,8 +93,7 @@ test("Partner API response: the final customer price only, no supplier cost", ()
 
 // ── Checkout on a real PostgreSQL engine ─────────────────────────────────────
 
-const MIGRATIONS = new URL("../../../packages/db/drizzle/migrations/", import.meta.url);
-let pg: PGlite;
+let pg: TestSql;
 let db: any;
 const T = "tenant-markup";
 function memoryKv(init: Record<string, unknown> = {}) {
@@ -112,14 +109,10 @@ function memoryKv(init: Record<string, unknown> = {}) {
 let env: any;
 
 before(async () => {
-  pg = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
-    await pg.exec(readFileSync(new URL(f, MIGRATIONS), "utf8").replace(/CREATE EXTENSION[^;]*;/gi, ""));
-  }
-  db = drizzle(pg, { schema });
+  ({ db, pg } = createTestDb());
   await pg.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Markup', 'markup')`, [T]);
   for (const r of RULES) {
-    await pg.query(`INSERT INTO markup_rules (tenant_id, name, airline, markup_type, markup_value, priority, is_active) VALUES ($1, $2, $3, $4, $5, $6, true)`,
+    await pg.query(`INSERT INTO markup_rules (tenant_id, name, airline, markup_type, markup_value, priority, is_active) VALUES ($1, $2, $3, $4, $5, $6, 1)`,
       [T, r.name, r.airline, r.markupType, r.markupValue, r.priority]);
   }
 });
@@ -202,7 +195,7 @@ test("customerPrice (TripJack checkout, group fares): whole journey once, every 
 test("Partner reservation: charges the offer's customer price once and records the markup", async () => {
   const rawKey = "pmsk_markup_test_key";
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawKey)))).map((b) => b.toString(16).padStart(2, "0")).join("");
-  const [key] = (await pg.query<any>(`INSERT INTO tenant_api_keys (tenant_id, name, key_hash, key_prefix, scopes) VALUES ($1, 'CRM', $2, 'pmsk_mar', '{search,booking}') RETURNING id`, [T, hash])).rows;
+  const [key] = (await pg.query<any>(`INSERT INTO tenant_api_keys (tenant_id, name, key_hash, key_prefix, scopes) VALUES ($1, 'CRM', $2, 'pmsk_mar', '["search","booking"]') RETURNING id`, [T, hash])).rows;
   const supplierFare = { id: "tj-1", supplier: "TRIPJACK", isBookable: true, airline: "SV", origin: "COK", destination: "JED", departureTime: "2026-12-05T08:00:00",
     cabinClass: "ECONOMY", baseFare: 40000, taxes: 10000, totalFare: 50000, currency: "INR" };
   // The offer as the partner search stored it: priced standalone for 2 passengers.
