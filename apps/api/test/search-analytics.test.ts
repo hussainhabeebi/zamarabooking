@@ -1,12 +1,10 @@
 // Phase 1 customer search tracking + Admin analytics (docs/search-analytics.md).
-// Real PostgreSQL engine (PGlite, in memory) with the repository's own migrations 0001–0015.
+// SQLite (D1 stand-in, in memory) with the repository's own D1 migrations.
 // No network, no supplier calls, no payments: the search and booking routes are stand-ins that
 // answer like the real ones, so the tracking middleware is tested around them unchanged.
 import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
+import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
 import { Hono } from "hono";
 import { SignJWT } from "jose";
 import * as schema from "@zamrabooking/db/schema";
@@ -18,13 +16,10 @@ import { analyticsRoutes, trackBooking, trackSearch } from "../src/routes/analyt
 import { adminRoutes } from "../src/routes/admin/index.js";
 import { parseFilters, toCsv } from "../src/lib/analytics-reports.js";
 
-const MIGRATIONS = new URL("../../../packages/db/drizzle/migrations/", import.meta.url);
-const ROLLBACK = new URL("../../../packages/db/drizzle/rollback/0015_search_analytics_down.sql", import.meta.url);
-const migrationSql = (f: string) => readFileSync(new URL(f, MIGRATIONS), "utf8").replace(/CREATE EXTENSION[^;]*;/gi, "");
 
 const T = "tenant-analytics-test";
 const SECRET = "test-secret-for-search-analytics-only";
-let pg: PGlite;
+let pg: TestSql;
 let db: any;
 let env: any;
 let pending: Promise<unknown>[] = [];
@@ -45,9 +40,7 @@ const trackingOn = (on = true) => env.TENANT_CACHE_KV.put(`admin_settings:${T}:a
 const rows = async (q: string, p: unknown[] = []) => (await pg.query<any>(q, p)).rows;
 
 before(async () => {
-  pg = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) await pg.exec(migrationSql(f));
-  db = drizzle(pg, { schema });
+  ({ db, pg } = createTestDb());
   await pg.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Analytics test', 'analytics-test')`, [T]);
 });
 
@@ -143,25 +136,6 @@ test("response summary: results, no results, errors; lowest fare per adult as sh
   assert.equal(summarizeResponse(200, { fares: [], supplierErrors: { AKBAR: "timeout" } }, 1).outcome, "ERROR");
   assert.equal(summarizeResponse(500, { error: "x" }, 1).outcome, "ERROR");
   assert.equal(summarizeResponse(200, { ...FARES, fromCache: true }, 2).cacheHit, true);
-});
-
-// ── Migration ────────────────────────────────────────────────────────────────────
-
-test("migration 0015 is additive and can be applied again; rollback drops only the analytics tables", async () => {
-  await search();                                    // tracking off: nothing
-  await trackingOn();
-  await search();
-  await pg.exec(migrationSql("0015_search_analytics.sql"));
-  assert.equal((await rows(`SELECT count(*)::int AS n FROM search_events`))[0].n, 1);
-  const cols = (await rows(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'bookings'`))[0].n;
-  // A scratch copy of the engine for the rollback, so the other tests keep their tables.
-  const scratch = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) await scratch.exec(migrationSql(f));
-  await scratch.exec(readFileSync(ROLLBACK, "utf8"));
-  assert.equal((await scratch.query<any>(`SELECT to_regclass('public.search_events') AS t`)).rows[0].t, null);
-  assert.equal((await scratch.query<any>(`SELECT to_regclass('public.site_visits') AS t`)).rows[0].t, null);
-  assert.equal((await scratch.query<any>(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'bookings'`)).rows[0].n, cols);
-  await scratch.close();
 });
 
 // ── Search tracking around the search route ────────────────────────────────────────
@@ -311,7 +285,7 @@ test("daily visits: once per visitor per India day; bots and switched-off tracki
 async function addBooking(id: string, o: { status?: string; paid?: boolean; createdAt?: string; userId?: string | null; email?: string; phone?: string; currency?: string; total?: number; origin?: string; destination?: string; dep?: string } = {}) {
   await pg.query(`INSERT INTO bookings (id, tenant_id, user_id, channel, status, trip_type, cabin_class, origin, destination, departure_date, flight_data,
       adult_count, base_fare, taxes, markup, total_amount, currency, supplier, contact_email, contact_phone, created_at)
-    VALUES ($1, $2, $3, 'B2C_WEB', $4, 'ONEWAY', 'ECONOMY', $5, $6, $7::timestamptz, '{}'::jsonb, 2, $8, 0, 500, $8, $9, 'AKBAR', $10, $12, $11::timestamptz)`,
+    VALUES ($1, $2, $3, 'B2C_WEB', $4, 'ONEWAY', 'ECONOMY', $5, $6, $7, '{}', 2, $8, 0, 500, $8, $9, 'AKBAR', $10, $12, $11)`,
     [id, T, o.userId ?? null, o.status ?? "PAYMENT_PENDING", o.origin ?? "CCJ", o.destination ?? "DXB", `${o.dep ?? "2026-12-20"}T00:00:00Z`, o.total ?? 40000, o.currency ?? "INR", o.email ?? `${id}@example.com`, o.createdAt ?? new Date().toISOString(), o.phone ?? `+91${id.length}${Math.floor(Math.random() * 1e9)}`]);
   if (o.paid) await pg.query(`INSERT INTO payments (booking_id, gateway, amount, currency, status) VALUES ($1, 'PHONEPE', $2, $3, 'SUCCESS')`, [id, o.total ?? 40000, o.currency ?? "INR"]);
 }
@@ -353,7 +327,7 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString
 async function seedSearch(id: string, o: Record<string, unknown> = {}) {
   const v = { visitor: "v-" + id, user: null, origin: "CCJ", destination: "DXB", dep: "2026-12-20", outcome: "RESULTS", firstSeen: hoursAgo(48), lastSeen: null, booking: null, lowest: 20000, currency: "INR", device: "mobile", ...o } as any;
   await pg.query(`INSERT INTO search_events (id, tenant_id, dedupe_key, visitor_hash, user_id, trip_type, origin, destination, departure_date, adults, cabin_class, currency, outcome, result_count, lowest_fare, device, first_seen_at, last_seen_at, booking_id)
-    VALUES ($1, $2, $1, $3, $4, 'ONEWAY', $5, $6, $7, 1, 'ECONOMY', $8, $9, 3, $10, $11, $12::timestamptz, $13::timestamptz, $14)`,
+    VALUES ($1, $2, $1, $3, $4, 'ONEWAY', $5, $6, $7, 1, 'ECONOMY', $8, $9, 3, $10, $11, $12, $13, $14)`,
     [id, T, v.visitor, v.user, v.origin, v.destination, v.dep, v.currency, v.outcome, v.lowest, v.device, v.firstSeen, v.lastSeen ?? v.firstSeen, v.booking]);
 }
 
@@ -469,7 +443,7 @@ test("trend by day / week / month", async () => {
 // ── Permissions, customer details, CSV ───────────────────────────────────────────
 
 async function staff(id: string, permissions: string[]) {
-  await pg.query(`INSERT INTO users (id, tenant_id, email, role, admin_permissions) VALUES ($1, $2, $3, 'STAFF', $4::jsonb)`, [id, T, `${id}@zamra.test`, JSON.stringify(permissions)]);
+  await pg.query(`INSERT INTO users (id, tenant_id, email, role, admin_permissions) VALUES ($1, $2, $3, 'STAFF', $4)`, [id, T, `${id}@zamra.test`, JSON.stringify(permissions)]);
   return admin("STAFF", id);
 }
 
@@ -500,9 +474,9 @@ test("permissions: staff need the analytics section; customer details need booki
   assert.equal((await get("settings", analyst)).body.searchTracking, true);
 
   // Every export is in the audit log, with whether customer details were included.
-  const audit = await rows(`SELECT user_id, action, metadata FROM audit_logs WHERE action = 'ANALYTICS_EXPORT' ORDER BY created_at`);
+  const audit = await rows(`SELECT user_id, action, metadata FROM audit_logs WHERE action = 'ANALYTICS_EXPORT' ORDER BY created_at, rowid`);
   assert.deepEqual(audit.map((a) => [a.user_id, a.metadata.report, a.metadata.includesCustomerDetails]), [["st-analytics", "search-history", false], ["st-both", "search-history", true]]);
-  assert.equal((await rows(`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'ANALYTICS_SETTINGS_UPDATED'`))[0].n, 1);
+  assert.equal((await rows(`SELECT count(*) AS n FROM audit_logs WHERE action = 'ANALYTICS_SETTINGS_UPDATED'`))[0].n, 1);
 });
 
 test("filters are validated: ranges over 366 days or reversed are refused", async () => {
@@ -523,7 +497,7 @@ test("retention: rows older than 13 months are deleted; nothing else is touched"
   await addBooking("old-booking", { createdAt: new Date(Date.now() - 500 * 86_400_000).toISOString() });
   await seedSearch("old", { firstSeen: new Date(Date.now() - 400 * 86_400_000).toISOString() });
   await seedSearch("new");
-  await pg.query(`INSERT INTO site_visits (tenant_id, day, visitor_hash) VALUES ($1, (now() - interval '400 days')::date, 'old'), ($1, now()::date, 'new')`, [T]);
+  await pg.query(`INSERT INTO site_visits (tenant_id, day, visitor_hash) VALUES ($1, date('now', '-400 days'), 'old'), ($1, date('now'), 'new')`, [T]);
   const r = await purgeAnalytics(db);
   assert.deepEqual(r, { searchEvents: 1, siteVisits: 1 });
   assert.deepEqual((await rows(`SELECT id FROM search_events`)).map((x) => x.id), ["new"]);

@@ -58,10 +58,14 @@ queue             = "zamra-notifications"
 max_batch_size    = 50
 max_batch_timeout = 2
 
-# ── Hyperdrive (Neon Postgres connection pooling at edge) ─────────
-[[hyperdrive]]
-binding = "HYPERDRIVE"
-id      = "32010b9cdbcb4d788b90ed32bd23ae76"
+# ── D1 (SQLite) — the only database ───────────────────────────────
+# Create once:  pnpm exec wrangler d1 create zamra-db   → paste the database_id below.
+# Migrations:   pnpm db:migrate   (wrangler d1 migrations apply zamra-db --remote)
+[[d1_databases]]
+binding         = "DB"
+database_name   = "zamra-db"
+database_id     = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir  = "../../packages/db/drizzle/d1"
 
 # ── Durable Objects (per-tenant rate limiter) ─────────────────────
 [[durable_objects.bindings]]
@@ -87,7 +91,7 @@ PLATFORM_TENANT_SLUG = "zamra"
 [previews]
 
 # ── Secrets (set via `wrangler secret put <NAME>`) ────────────────
-# DATABASE_URL, JWT_SECRET, RIYA_API_KEY, RIYA_API_SECRET, RIYA_API_BASE_URL,
+# JWT_SECRET, RIYA_API_KEY, RIYA_API_SECRET, RIYA_API_BASE_URL,
 # TRIPJACK_API_KEY, TRIPJACK_API_BASE_URL, TRIPJACK_PROXY_KEY, SERP_API_KEY, DUFFEL_API_KEY,
 # RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET,
 # NOMOD_API_KEY, NOMOD_API_SECRET, NOMOD_WEBHOOK_SECRET,

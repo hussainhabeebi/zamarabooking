@@ -1,6 +1,7 @@
 import {
   pgTable, text, decimal, timestamp, jsonb, uniqueIndex,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 import { tenants } from "./tenant.js";
 import { agents } from "./agent.js";
@@ -11,7 +12,7 @@ import {
 } from "./enums.js";
 
 export const payments = pgTable("payments", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   bookingId: text("booking_id").notNull().references(() => bookings.id),
 
   gateway:          paymentGatewayEnum("gateway").notNull(),
@@ -29,14 +30,14 @@ export const payments = pgTable("payments", {
   refundCompletedAt: timestamp("refund_completed_at", { withTimezone: true }),
   refundGatewayRef:  text("refund_gateway_ref"),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   gatewayPaymentIdx: uniqueIndex("payments_gateway_payment_id_idx").on(t.gatewayPaymentId),
 }));
 
 export const walletAccounts = pgTable("wallet_accounts", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   agentId:  text("agent_id").references(() => agents.id),
   userId:   text("user_id").references(() => users.id, { onDelete: "cascade" }),  // customer wallet
@@ -46,8 +47,8 @@ export const walletAccounts = pgTable("wallet_accounts", {
   creditLimit:     decimal("credit_limit", { precision: 14, scale: 2 }).notNull().default("0"),
   alertThreshold:  decimal("alert_threshold", { precision: 14, scale: 2 }),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   agentIdx: uniqueIndex("wallet_accounts_agent_id_idx").on(t.agentId),
   userIdx:  uniqueIndex("wallet_accounts_user_id_idx").on(t.userId),
@@ -56,7 +57,7 @@ export const walletAccounts = pgTable("wallet_accounts", {
 // Customer-to-customer balance sharing: the amount leaves the creator's wallet
 // when the code is created and lands in the redeemer's wallet on redemption.
 export const walletCoupons = pgTable("wallet_coupons", {
-  id:              text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:              text("id").primaryKey().default(UUID),
   tenantId:        text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   code:            text("code").notNull(),
   amount:          decimal("amount", { precision: 14, scale: 2 }).notNull(),
@@ -67,13 +68,13 @@ export const walletCoupons = pgTable("wallet_coupons", {
   redeemedByUserId: text("redeemed_by_user_id").references(() => users.id),
   redeemedAt:      timestamp("redeemed_at", { withTimezone: true }),
   expiresAt:       timestamp("expires_at",  { withTimezone: true }).notNull(),
-  createdAt:       timestamp("created_at",  { withTimezone: true }).notNull().defaultNow(),
+  createdAt:       timestamp("created_at",  { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   codeIdx:    uniqueIndex("wallet_coupons_tenant_code_idx").on(t.tenantId, t.code),
 }));
 
 export const walletTransactions = pgTable("wallet_transactions", {
-  id:              text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:              text("id").primaryKey().default(UUID),
   walletAccountId: text("wallet_account_id").notNull().references(() => walletAccounts.id),
 
   type:          walletTxTypeEnum("type").notNull(),
@@ -86,11 +87,11 @@ export const walletTransactions = pgTable("wallet_transactions", {
   note:         text("note"),
   performedById: text("performed_by_id"),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 export const commissions = pgTable("commissions", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   bookingId: text("booking_id").notNull().references(() => bookings.id),
   agentId:   text("agent_id").notNull().references(() => agents.id),
 
@@ -102,7 +103,7 @@ export const commissions = pgTable("commissions", {
   paidAt:  timestamp("paid_at",  { withTimezone: true }),
   paidVia: text("paid_via"),   // WALLET | BANK_TRANSFER
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   bookingIdx: uniqueIndex("commissions_booking_id_idx").on(t.bookingId),
 }));

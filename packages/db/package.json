@@ -4,11 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "drizzle-kit generate",
-    "migrate": "drizzle-kit migrate",
-    "push": "drizzle-kit push",
-    "studio": "drizzle-kit studio",
-    "seed": "tsx src/seed.ts",
+    "generate": "NODE_OPTIONS=--import=tsx drizzle-kit generate",
+    "export-neon": "tsx scripts/export-neon-to-d1.ts",
     "typecheck": "tsc --noEmit"
   },
   "exports": {
@@ -17,13 +14,14 @@
     "./client": "./src/client.ts"
   },
   "dependencies": {
-    "drizzle-orm": "^0.36.0",
-    "@neondatabase/serverless": "^0.10.0"
+    "drizzle-orm": "^0.36.0"
   },
   "devDependencies": {
     "drizzle-kit": "^0.28.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
-    "@types/node": "^22.0.0"
+    "@types/node": "^22.0.0",
+    "@cloudflare/workers-types": "^5.20260820.1",
+    "@neondatabase/serverless": "^0.10.0"
   }
 }

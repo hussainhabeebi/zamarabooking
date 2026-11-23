@@ -162,21 +162,21 @@ export default {
   // every 4 hours, re-check routes with fare alerts and refresh exchange rates.
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     if (event.cron === SHEET_SYNC_CRON) {
-      ctx.waitUntil(syncAllManualFareSheets(env, createDb(env.DATABASE_URL))
+      ctx.waitUntil(syncAllManualFareSheets(env, createDb(env.DB))
         .then((r) => console.info("[manual-fares] sheet sync", JSON.stringify(Object.fromEntries(Object.entries(r).map(([t, s]) => [t, { ok: s.ok, imported: s.imported, skipped: s.skipped }])))))
         .catch((err) => console.error("[manual-fares] sheet sync", err)));
       // Group fares: seats of unpaid checkouts past their hold, and of cancelled bookings, go back on sale.
-      ctx.waitUntil(releaseGroupSeats(createDb(env.DATABASE_URL))
+      ctx.waitUntil(releaseGroupSeats(createDb(env.DB))
         .then((r) => console.info("[group-fares] seats released", JSON.stringify(r)))
         .catch((err) => console.error("[group-fares] seat release", err)));
       // Akbar bookings paid on Akbar but still without a PNR or ticket numbers: read-only status check.
-      ctx.waitUntil(runAkbarAutoChecks(env, createDb(env.DATABASE_URL))
+      ctx.waitUntil(runAkbarAutoChecks(env, createDb(env.DB))
         .then((r) => console.info("[akbar-auto-check]", JSON.stringify(r)))
         .catch((err) => console.error("[akbar-auto-check]", err)));
       return;
     }
     // Search analytics older than 13 months (only the two analytics tables).
-    ctx.waitUntil(purgeAnalytics(createDb(env.DATABASE_URL)).then((r) => console.info("[search-analytics] purged", JSON.stringify(r))).catch((err) => console.error("[search-analytics] purge", err)));
+    ctx.waitUntil(purgeAnalytics(createDb(env.DB)).then((r) => console.info("[search-analytics] purged", JSON.stringify(r))).catch((err) => console.error("[search-analytics] purge", err)));
     ctx.waitUntil(sweepFareAlerts(env).then((r) => console.info("[fare-alert-sweep]", r)).catch((err) => console.error("[fare-alert-sweep]", err)));
     // Automatic exchange rates (INR ↔ GCC currencies, USD) for prices and AED payments.
     ctx.waitUntil(refreshAutoRates(env).then((r) => console.info("[fx] auto rates", r.ok ? r.rates.source : r.error)).catch((err) => console.error("[fx]", err)));

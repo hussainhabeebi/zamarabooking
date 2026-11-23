@@ -51,12 +51,7 @@ All are public and uncached. Internal notes are never returned.
 
 ## Release
 
-1. Migration `0014_group_fares.sql` (additive, idempotent).
-2. API and Admin, using the `release-group-fares.yml` workflow with authorization
-   `DEPLOY_GROUP_FARES_WITH_MIGRATION_0014`. The migration runs before the API is deployed.
-3. The website deploys through `deploy-web.yml` when the PR is merged. Until the API is live it shows
-   "No group fares are open right now".
+The group-fare tables are part of the D1 schema ([d1-database.md](d1-database.md)); they are created by
+`wrangler d1 migrations apply` with the rest of the database. The seat steps run as single SQL
+statements or D1 batches (one transaction each).
 
-**Rollback:** run the same workflow with `mode=rollback` and the version IDs printed as `ROLLBACK TARGET`.
-The 0014 columns and table can stay, because the previous code ignores them. To roll back the website,
-redeploy the previous commit.

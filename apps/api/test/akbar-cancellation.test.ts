@@ -1,12 +1,10 @@
 // Akbar cancellation + refund tracking (packages/suppliers/src/akbar/cancellation.ts,
-// lib/akbar-cancellation.ts, routes/admin/akbar-cancellation.ts). Real PostgreSQL (PGlite, in memory) with
+// lib/akbar-cancellation.ts, routes/admin/akbar-cancellation.ts). SQLite (D1 stand-in, in memory) with
 // the repository's own migrations. Akbar is NEVER called: every Akbar answer here is a mock — Akbar's own
 // documented samples, plus pending / rejected / timeout / unknown-code cases.
 import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
+import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
 import { Hono } from "hono";
 import * as schema from "@zamrabooking/db/schema";
 import {
@@ -23,10 +21,8 @@ import { supplierActionBlocked } from "../src/lib/akbar-failed-booking.js";
 import { akbarCancellationAdminRoutes } from "../src/routes/admin/akbar-cancellation.js";
 import { cancellationsAdminRoutes } from "../src/routes/admin/post-booking.js";
 
-const MIGRATIONS = new URL("../../../packages/db/drizzle/migrations/", import.meta.url);
-const migrationSql = (f: string) => readFileSync(new URL(f, MIGRATIONS), "utf8").replace(/CREATE EXTENSION[^;]*;/gi, "");
 
-let pg: PGlite;
+let pg: TestSql;
 let db: any;
 const T = "tenant-akbar-cancel-test";
 const TX = 240036938;
@@ -45,9 +41,7 @@ function memoryKv() {
 let env: any;
 
 before(async () => {
-  pg = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) await pg.exec(migrationSql(f));
-  db = drizzle(pg, { schema });
+  ({ db, pg } = createTestDb());
   await pg.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Akbar cancel test', 'akbar-cancel-test')`, [T]);
 });
 
@@ -105,12 +99,12 @@ async function addBooking(over: { id?: string; status?: string; supplier?: strin
     ] },
   };
   await pg.query(`INSERT INTO bookings (id, tenant_id, channel, status, trip_type, cabin_class, origin, destination, departure_date, flight_data, adult_count, base_fare, taxes, markup, total_amount, currency, supplier, contact_email, contact_phone, pnr, ticket_numbers, supplier_booking_ref, user_id)
-    VALUES ($1, $2, 'B2C_WEB', $3, 'ONEWAY', 'ECONOMY', 'COK', 'DXB', $4, $5::jsonb, 1, 9000, 1000, 400, 10400, 'INR', $6, 'a@example.com', '9999999999', 'WP6SJY', ARRAY['0987654321001'], $7, $8)`,
+    VALUES ($1, $2, 'B2C_WEB', $3, 'ONEWAY', 'ECONOMY', 'COK', 'DXB', $4, $5, 1, 9000, 1000, 400, 10400, 'INR', $6, 'a@example.com', '9999999999', 'WP6SJY', '["0987654321001"]', $7, $8)`,
     [id, T, over.status ?? "TICKETED", over.departure ?? future(20), JSON.stringify(fd), over.supplier ?? "AKBAR", String(TX), over.userId ?? null]);
   return id;
 }
 const bookingRow = async (id: string) => (await db.select().from(schema.bookings).where((await import("drizzle-orm")).eq(schema.bookings.id, id)))[0];
-const amendmentsOf = async (id: string) => (await pg.query<any>(`SELECT * FROM booking_amendments WHERE booking_id = $1 ORDER BY created_at`, [id])).rows;
+const amendmentsOf = async (id: string) => (await pg.query<any>(`SELECT * FROM booking_amendments WHERE booking_id = $1 ORDER BY created_at, rowid`, [id])).rows;
 
 async function prepared(bookingId: string, deps: AkbarCancelDeps, cfg = ON) {
   const b = await bookingRow(bookingId);
@@ -432,7 +426,7 @@ test("manual verification: confirmed on Akbar's portal → CANCELLED; confirmed 
 test("check latest status: RetrieveBooking stored as Akbar wrote it, status unchanged; a send with no answer becomes manual", async () => {
   const { a } = await manualCase();
   const { deps } = mockAkbar({ retrieve: retrieve([{ ...ONE[0] }], { Status: "XX9" }) });
-  await pg.query(`UPDATE booking_amendments SET last_checked_at = now() - interval '1 minute' WHERE id = $1`, [a.id]);
+  await pg.query(`UPDATE booking_amendments SET last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute') WHERE id = $1`, [a.id]);
   const r = await checkAkbarCancellationStatus(deps, await reload(a.id), null);
   assert.equal(r.ok, true);
   assert.equal(r.amendment.status, "MANUAL_VERIFICATION_REQUIRED");
@@ -441,7 +435,7 @@ test("check latest status: RetrieveBooking stored as Akbar wrote it, status unch
   assert.equal((await checkAkbarCancellationStatus(deps, r.amendment, null)).ok, false);
 
   // Stuck PROCESSING (the Worker stopped mid-send): after 2 minutes → manual verification.
-  await pg.query(`UPDATE booking_amendments SET status = 'CANCELLATION_PROCESSING', last_checked_at = NULL, quote = quote || '{"sentAt":"2026-01-01T00:00:00Z"}'::jsonb WHERE id = $1`, [a.id]);
+  await pg.query(`UPDATE booking_amendments SET status = 'CANCELLATION_PROCESSING', last_checked_at = NULL, quote = json_set(quote, '$.sentAt', '2026-01-01T00:00:00Z') WHERE id = $1`, [a.id]);
   const stuck = await checkAkbarCancellationStatus(deps, await reload(a.id), null);
   assert.equal(stuck.amendment.status, "MANUAL_VERIFICATION_REQUIRED");
 });
@@ -493,7 +487,7 @@ test("customer refund: separate staff action, once; a provider failure stays vis
   assert.equal((await applyAkbarCancellationAction(db, env, await reload(a.id), { action: "REFUND_CUSTOMER", note: "again", amount: 8000 }, null)).ok, false);
   const m = await applyAkbarCancellationAction(db, env, await reload(a.id), { action: "CUSTOMER_REFUNDED_MANUALLY", note: "Paid from Nomod dashboard", amount: 8000, reference: "nomod-rf-1" }, null);
   assert.equal(m.ok && m.amendment.refundStatus, "DONE");
-  const audit = (await pg.query<any>(`SELECT action FROM audit_logs WHERE entity_id = $1 ORDER BY created_at`, [id])).rows.map((x) => x.action);
+  const audit = (await pg.query<any>(`SELECT action FROM audit_logs WHERE entity_id = $1 ORDER BY created_at, rowid`, [id])).rows.map((x) => x.action);
   assert.ok(audit.includes("AKBAR_CANCELLATION_REQUESTED") && audit.includes("AKBAR_CANCELLATION_RESULT") && audit.includes("AKBAR_CANCELLATION_REFUND_CUSTOMER"));
 });
 

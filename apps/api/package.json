@@ -17,11 +17,9 @@
     "@zamrabooking/db": "workspace:*",
     "@zamrabooking/suppliers": "workspace:*",
     "drizzle-orm": "^0.36.0",
-    "@neondatabase/serverless": "^0.10.0",
     "jose": "^5.9.0"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.2.17",
     "wrangler": "^4.86.0",
     "typescript": "^5.6.0",
     "@cloudflare/workers-types": "^5.20260820.1"

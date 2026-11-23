@@ -24,6 +24,7 @@
 //   - Group fare / manual fare bookings are not Akbar API bookings and are never eligible.
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { jsonGet, jsonMerge, jsonPath, jsonSetPath } from "./sql-json.js";
 import { auditLogs, bookingAmendments, bookings } from "@zamrabooking/db/schema";
 import {
   AKBAR_CANCEL_PATHS, AKBAR_CANCEL_PATH_DEFAULT, AKBAR_CANCEL_TYPE, AKBAR_IS_FULL_REFUND,
@@ -237,13 +238,13 @@ export async function akbarPlanHash(plan: AkbarCancelPlan, tui: string): Promise
 
 async function claimTransaction(db: Db, bookingId: string, transactionId: number, amendmentId: string, at: string): Promise<boolean> {
   const key = String(transactionId);
-  const claim = JSON.stringify({ amendmentId, at });
+  const claim = { amendmentId, at };
   const rows = await db.update(bookings).set({
-    flightData: sql`jsonb_set(coalesce(${bookings.flightData}, '{}'::jsonb), '{akbarCancellation}', coalesce(${bookings.flightData}->'akbarCancellation', '{}'::jsonb) || jsonb_build_object(${key}::text, ${claim}::jsonb))`,
+    flightData: jsonSetPath(bookings.flightData, ["akbarCancellation", key], claim),
     updatedAt: new Date(),
   }).where(and(
     eq(bookings.id, bookingId), inArray(bookings.status, ["CONFIRMED", "TICKETED"]),
-    sql`(${bookings.flightData}->'akbarCancellation'->${key}::text) IS NULL`,
+    sql`${jsonGet(bookings.flightData, "akbarCancellation", key)} IS NULL`,
   )).returning({ id: bookings.id });
   return rows.length > 0;
 }
@@ -251,8 +252,8 @@ async function claimTransaction(db: Db, bookingId: string, transactionId: number
 // Only when the transaction is certainly not cancelled (FAILED): a new request may then be made.
 async function releaseClaim(db: Db, bookingId: string, transactionId: number, amendmentId: string) {
   const key = String(transactionId);
-  await db.update(bookings).set({ flightData: sql`${bookings.flightData} #- ARRAY['akbarCancellation', ${key}::text]` })
-    .where(and(eq(bookings.id, bookingId), sql`${bookings.flightData}->'akbarCancellation'->${key}::text->>'amendmentId' = ${amendmentId}`));
+  await db.update(bookings).set({ flightData: sql`json_remove(${bookings.flightData}, ${jsonPath("akbarCancellation", key)})` })
+    .where(and(eq(bookings.id, bookingId), sql`${jsonGet(bookings.flightData, "akbarCancellation", key, "amendmentId")} = ${amendmentId}`));
 }
 
 type HistoryEntry = AkbarCancelRecord["history"][number];
@@ -262,12 +263,12 @@ async function transition(db: Db, a: Amendment, opts: {
   from: string[]; to?: string; supplierRefundFrom?: SupplierRefundStatus[]; customerRefundFrom?: string[];
   set?: Partial<typeof bookingAmendments.$inferInsert>; patch?: Partial<AkbarCancelRecord>; history: HistoryEntry;
 }): Promise<Amendment | null> {
-  const patch = JSON.stringify(opts.patch ?? {});
-  const entry = JSON.stringify([opts.history]);
+  const entry = JSON.stringify(opts.history);
   const [row] = await db.update(bookingAmendments).set({
     ...(opts.set ?? {}),
     ...(opts.to ? { status: opts.to } : {}),
-    quote: sql`jsonb_set(coalesce(${bookingAmendments.quote}, '{}'::jsonb) || ${patch}::jsonb, '{history}', coalesce(${bookingAmendments.quote}->'history', '[]'::jsonb) || ${entry}::jsonb)`,
+    // Shallow-merge the patch, then append the history entry (to the history before the patch).
+    quote: sql`json_set(${jsonMerge(bookingAmendments.quote, opts.patch ?? {})}, '$.history', json_insert(coalesce(${bookingAmendments.quote}->'history', '[]'), '$[#]', json(${entry})))`,
     updatedAt: new Date(),
   }).where(and(
     eq(bookingAmendments.id, a.id), eq(bookingAmendments.type, AKBAR_CANCELLATION), inArray(bookingAmendments.status, opts.from),
@@ -511,7 +512,7 @@ export async function checkAkbarCancellationStatus(deps: AkbarCancelDeps, a: Ame
   }
   const checks = [...(recordOf(current)?.statusChecks ?? []), check].slice(-20);
   const [u] = await deps.db.update(bookingAmendments).set({
-    quote: sql`coalesce(${bookingAmendments.quote}, '{}'::jsonb) || ${JSON.stringify({ statusChecks: checks })}::jsonb`,
+    quote: jsonMerge(bookingAmendments.quote, { statusChecks: checks }),
     lastCheckedAt: now, updatedAt: now, ...(raw ? { lastSupplierResponse: raw as object } : {}),
   }).where(eq(bookingAmendments.id, a.id)).returning();
   return { ok: check.ok, amendment: (u as Amendment) ?? current, ...(check.ok ? {} : { error: `RetrieveBooking failed: ${check.error}` }) };

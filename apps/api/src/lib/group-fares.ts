@@ -10,16 +10,17 @@
 //               takes the seats again when they are still free; otherwise OVERSOLD for staff).
 //   unpaid / cancelled → releaseGroupSeats gives the seats back (hourly cron, and before a
 //               checkout is refused as sold out).
-// Every step is a single SQL statement: the Neon HTTP driver has no interactive transactions.
+// Each step is one SQL statement or one D1 batch (D1 runs a batch as a single transaction).
 // A booking keeps the fare and price it was sold at (bookings.flight_data.offline.fare).
 
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
+import { batchAll, type Db } from "@zamrabooking/db";
 
 // The checkout link lasts 20 minutes; the extra 10 cover a late payment confirmation.
 export const GROUP_HOLD_MINUTES = 30;
 
-type Exec = { execute: (query: ReturnType<typeof sql>) => Promise<{ rows: unknown[] }> };
-const rowsOf = async <T>(db: Exec, query: ReturnType<typeof sql>) => (await db.execute(query)).rows as T[];
+type Exec = Pick<Db, "all" | "$client">;
+const rowsOf = <T>(db: Exec, query: SQL) => db.all<T>(query);
 
 export interface GroupFareFields {
   isGroupFare: boolean; isPublished: boolean; isActive: boolean;
@@ -52,19 +53,26 @@ export type ReserveResult = { ok: true; holdId: string; expiresAt: string } | { 
 // group fare on sale with enough seats; the check and the decrement are one statement.
 export async function reserveGroupSeats(db: Exec, p: { tenantId: string; fareId: string; bookingId: string; seats: number }): Promise<ReserveResult> {
   if (!Number.isInteger(p.seats) || p.seats < 1) throw new Error("seats must be a positive whole number");
-  const attempt = () => rowsOf<{ id: string; expires_at: string | Date }>(db, sql`
-    WITH taken AS (
-      UPDATE manual_fares SET seats_available = seats_available - ${p.seats}, updated_at = now()
-      WHERE id = ${p.fareId} AND tenant_id = ${p.tenantId}
-        AND is_group_fare AND is_published AND is_active
-        AND seats_available >= ${p.seats}
-        AND (sale_ends_at IS NULL OR sale_ends_at > now())
-      RETURNING id
-    )
-    INSERT INTO manual_fare_seat_holds (tenant_id, manual_fare_id, booking_id, seats, expires_at)
-    SELECT ${p.tenantId}, id, ${p.bookingId}, ${p.seats}, now() + make_interval(mins => ${GROUP_HOLD_MINUTES})
-    FROM taken
-    RETURNING id, expires_at`);
+  const attempt = async () => {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + GROUP_HOLD_MINUTES * 60_000).toISOString();
+    // One transaction: take the seats, then record the hold only if the seats were taken.
+    const [, inserted] = await batchAll(db, [
+      sql`
+        UPDATE manual_fares SET seats_available = seats_available - ${p.seats}, updated_at = ${now.toISOString()}
+        WHERE id = ${p.fareId} AND tenant_id = ${p.tenantId}
+          AND is_group_fare AND is_published AND is_active
+          AND seats_available >= ${p.seats}
+          AND (sale_ends_at IS NULL OR sale_ends_at > ${now.toISOString()})
+        RETURNING id`,
+      sql`
+        INSERT INTO manual_fare_seat_holds (tenant_id, manual_fare_id, booking_id, seats, expires_at)
+        SELECT ${p.tenantId}, ${p.fareId}, ${p.bookingId}, ${p.seats}, ${expiresAt}
+        WHERE changes() > 0
+        RETURNING id, expires_at`,
+    ]);
+    return inserted as { id: string; expires_at: string }[];
+  };
   let rows = await attempt();
   if (!rows.length) {
     // Seats of unpaid checkouts that have run out may still be counted as taken.
@@ -81,48 +89,60 @@ export async function reserveGroupSeats(db: Exec, p: { tenantId: string; fareId:
 // past expires_at — never while the booking is paid / ticketed or a payment was started in the
 // last 2 hours. Optional filters narrow it to one tenant, fare or booking.
 export async function releaseGroupSeats(db: Exec, f: { tenantId?: string; fareId?: string; bookingId?: string } = {}): Promise<{ holds: number; fares: number }> {
-  const [r] = await rowsOf<{ holds: number; fares: number }>(db, sql`
-    WITH released AS (
-      UPDATE manual_fare_seat_holds h
-      SET status = 'RELEASED', released_at = now(), updated_at = now(),
-          release_reason = COALESCE((SELECT CASE WHEN b.status IN ('CANCELLED', 'REFUNDED') THEN 'CANCELLED' ELSE 'EXPIRED' END
-                                     FROM bookings b WHERE b.id = h.booking_id), 'BOOKING_NOT_SAVED')
-      WHERE h.status IN ('HELD', 'SOLD')
-        AND (${f.tenantId ?? null}::text IS NULL OR h.tenant_id = ${f.tenantId ?? null})
-        AND (${f.fareId ?? null}::text IS NULL OR h.manual_fare_id = ${f.fareId ?? null})
-        AND (${f.bookingId ?? null}::text IS NULL OR h.booking_id = ${f.bookingId ?? null})
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const paymentWindow = new Date(now.getTime() - 2 * 3_600_000).toISOString();
+  const releasable = sql`h.status IN ('HELD', 'SOLD')
+        AND (${f.tenantId ?? null} IS NULL OR h.tenant_id = ${f.tenantId ?? null})
+        AND (${f.fareId ?? null} IS NULL OR h.manual_fare_id = ${f.fareId ?? null})
+        AND (${f.bookingId ?? null} IS NULL OR h.booking_id = ${f.bookingId ?? null})
         AND (
           EXISTS (SELECT 1 FROM bookings b WHERE b.id = h.booking_id AND b.status IN ('CANCELLED', 'REFUNDED'))
-          OR (h.status = 'HELD' AND h.expires_at < now()
+          OR (h.status = 'HELD' AND h.expires_at < ${nowIso}
               AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = h.booking_id
                               AND b.status NOT IN ('SEARCHED', 'HELD', 'PAYMENT_PENDING', 'PAYMENT_FAILED'))
               AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = h.booking_id
-                              AND (p.status = 'SUCCESS' OR (p.status = 'PENDING' AND p.created_at > now() - interval '2 hours'))))
-        )
-      RETURNING h.tenant_id, h.manual_fare_id, h.seats
-    ), per_fare AS (
-      SELECT tenant_id, manual_fare_id, SUM(seats)::int AS n FROM released GROUP BY tenant_id, manual_fare_id
-    ), restored AS (
-      UPDATE manual_fares m SET seats_available = m.seats_available + per_fare.n, updated_at = now()
-      FROM per_fare WHERE m.id = per_fare.manual_fare_id AND m.tenant_id = per_fare.tenant_id
-      RETURNING m.id
-    )
-    SELECT (SELECT count(*)::int FROM released) AS holds, (SELECT count(*)::int FROM restored) AS fares`);
-  return { holds: Number(r?.holds ?? 0), fares: Number(r?.fares ?? 0) };
+                              AND (p.status = 'SUCCESS' OR (p.status = 'PENDING' AND p.created_at > ${paymentWindow}))))
+        )`;
+  // One transaction: give the seats back to their fares, then mark the same holds RELEASED.
+  const [fares, holds] = await batchAll(db, [
+    sql`
+      UPDATE manual_fares SET
+        seats_available = seats_available + (SELECT SUM(h.seats) FROM manual_fare_seat_holds h
+                                             WHERE h.manual_fare_id = manual_fares.id AND h.tenant_id = manual_fares.tenant_id AND ${releasable}),
+        updated_at = ${nowIso}
+      WHERE EXISTS (SELECT 1 FROM manual_fare_seat_holds h
+                    WHERE h.manual_fare_id = manual_fares.id AND h.tenant_id = manual_fares.tenant_id AND ${releasable})
+      RETURNING id`,
+    sql`
+      UPDATE manual_fare_seat_holds AS h
+      SET status = 'RELEASED', released_at = ${nowIso}, updated_at = ${nowIso},
+          release_reason = COALESCE((SELECT CASE WHEN b.status IN ('CANCELLED', 'REFUNDED') THEN 'CANCELLED' ELSE 'EXPIRED' END
+                                     FROM bookings b WHERE b.id = h.booking_id), 'BOOKING_NOT_SAVED')
+      WHERE ${releasable}
+      RETURNING id`,
+  ]);
+  return { holds: (holds as unknown[]).length, fares: (fares as unknown[]).length };
 }
 
 // Releases the hold of a booking that could not be saved (immediately, not at expiry).
 export async function releaseUnsavedHold(db: Exec, tenantId: string, bookingId: string) {
-  await rowsOf(db, sql`
-    WITH released AS (
-      UPDATE manual_fare_seat_holds SET status = 'RELEASED', released_at = now(), updated_at = now(), release_reason = 'BOOKING_NOT_SAVED'
-      WHERE booking_id = ${bookingId} AND tenant_id = ${tenantId} AND status = 'HELD'
-        AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = ${bookingId})
-      RETURNING manual_fare_id, seats
-    )
-    UPDATE manual_fares m SET seats_available = m.seats_available + released.seats, updated_at = now()
-    FROM released WHERE m.id = released.manual_fare_id AND m.tenant_id = ${tenantId}
-    RETURNING m.id`);
+  const nowIso = new Date().toISOString();
+  const hold = sql`h.booking_id = ${bookingId} AND h.tenant_id = ${tenantId} AND h.status = 'HELD'
+        AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = ${bookingId})`;
+  await batchAll(db, [
+    sql`
+      UPDATE manual_fares SET
+        seats_available = seats_available + (SELECT SUM(h.seats) FROM manual_fare_seat_holds h WHERE h.manual_fare_id = manual_fares.id AND ${hold}),
+        updated_at = ${nowIso}
+      WHERE tenant_id = ${tenantId}
+        AND EXISTS (SELECT 1 FROM manual_fare_seat_holds h WHERE h.manual_fare_id = manual_fares.id AND ${hold})
+      RETURNING id`,
+    sql`
+      UPDATE manual_fare_seat_holds AS h SET status = 'RELEASED', released_at = ${nowIso}, updated_at = ${nowIso}, release_reason = 'BOOKING_NOT_SAVED'
+      WHERE ${hold}
+      RETURNING id`,
+  ]);
 }
 
 export type ConfirmOutcome = "SOLD" | "ALREADY_SOLD" | "RETAKEN" | "OVERSOLD" | "NO_HOLD";
@@ -131,27 +151,30 @@ export type ConfirmOutcome = "SOLD" | "ALREADY_SOLD" | "RETAKEN" | "OVERSOLD" | 
 // after it expired), the seats are taken again if still free — otherwise the hold is marked
 // OVERSOLD and staff must resolve it (the payment is never undone here).
 export async function confirmGroupSeats(db: Exec, tenantId: string, bookingId: string): Promise<ConfirmOutcome> {
+  const nowIso = new Date().toISOString();
   const sold = await rowsOf(db, sql`
-    UPDATE manual_fare_seat_holds SET status = 'SOLD', sold_at = now(), updated_at = now()
+    UPDATE manual_fare_seat_holds SET status = 'SOLD', sold_at = ${nowIso}, updated_at = ${nowIso}
     WHERE booking_id = ${bookingId} AND tenant_id = ${tenantId} AND status = 'HELD'
     RETURNING id`);
   if (sold.length) return "SOLD";
-  const retaken = await rowsOf<{ status: string }>(db, sql`
-    WITH h AS (
-      SELECT manual_fare_id, seats FROM manual_fare_seat_holds
+  const releasedCol = (col: "seats" | "manual_fare_id") => sql`SELECT ${sql.raw(col)} FROM manual_fare_seat_holds
+      WHERE booking_id = ${bookingId} AND tenant_id = ${tenantId} AND status = 'RELEASED'`;
+  // One transaction: take the seats again if still free, then mark the hold SOLD
+  // (seats taken: changes() > 0) or OVERSOLD.
+  const [, retaken] = await batchAll(db, [
+    sql`
+      UPDATE manual_fares SET seats_available = seats_available - (${releasedCol("seats")}), updated_at = ${nowIso}
+      WHERE id = (${releasedCol("manual_fare_id")}) AND tenant_id = ${tenantId}
+        AND seats_available >= (${releasedCol("seats")})
+      RETURNING id`,
+    sql`
+      UPDATE manual_fare_seat_holds
+      SET status = CASE WHEN changes() > 0 THEN 'SOLD' ELSE 'OVERSOLD' END,
+          sold_at = ${nowIso}, released_at = NULL, release_reason = NULL, updated_at = ${nowIso}
       WHERE booking_id = ${bookingId} AND tenant_id = ${tenantId} AND status = 'RELEASED'
-      FOR UPDATE
-    ), taken AS (
-      UPDATE manual_fares m SET seats_available = m.seats_available - h.seats, updated_at = now()
-      FROM h WHERE m.id = h.manual_fare_id AND m.tenant_id = ${tenantId} AND m.seats_available >= h.seats
-      RETURNING m.id
-    )
-    UPDATE manual_fare_seat_holds
-    SET status = CASE WHEN EXISTS (SELECT 1 FROM taken) THEN 'SOLD' ELSE 'OVERSOLD' END,
-        sold_at = now(), released_at = NULL, release_reason = NULL, updated_at = now()
-    WHERE booking_id = ${bookingId} AND tenant_id = ${tenantId} AND status = 'RELEASED'
-    RETURNING status`);
-  if (retaken.length) return retaken[0].status === "SOLD" ? "RETAKEN" : "OVERSOLD";
+      RETURNING status`,
+  ]);
+  if ((retaken as { status: string }[]).length) return (retaken as { status: string }[])[0].status === "SOLD" ? "RETAKEN" : "OVERSOLD";
   const [hold] = await rowsOf<{ status: string }>(db, sql`
     SELECT status FROM manual_fare_seat_holds WHERE booking_id = ${bookingId} AND tenant_id = ${tenantId}`);
   return !hold ? "NO_HOLD" : hold.status === "OVERSOLD" ? "OVERSOLD" : "ALREADY_SOLD";
@@ -164,9 +187,9 @@ export async function groupSeatStats(db: Exec, tenantId: string, fareIds: string
   if (!fareIds.length) return {};
   const rows = await rowsOf<{ manual_fare_id: string; held: number; sold: number; oversold: number }>(db, sql`
     SELECT manual_fare_id,
-           COALESCE(SUM(seats) FILTER (WHERE status = 'HELD'), 0)::int     AS held,
-           COALESCE(SUM(seats) FILTER (WHERE status = 'SOLD'), 0)::int     AS sold,
-           COALESCE(SUM(seats) FILTER (WHERE status = 'OVERSOLD'), 0)::int AS oversold
+           COALESCE(SUM(seats) FILTER (WHERE status = 'HELD'), 0)     AS held,
+           COALESCE(SUM(seats) FILTER (WHERE status = 'SOLD'), 0)     AS sold,
+           COALESCE(SUM(seats) FILTER (WHERE status = 'OVERSOLD'), 0) AS oversold
     FROM manual_fare_seat_holds
     WHERE tenant_id = ${tenantId} AND manual_fare_id IN (${sql.join(fareIds.map((id) => sql`${id}`), sql`, `)})
     GROUP BY manual_fare_id`);

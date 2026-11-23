@@ -1,12 +1,13 @@
 import {
   pgTable, text, boolean, timestamp, uniqueIndex, jsonb,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 import { tenants } from "./tenant.js";
 import { userRoleEnum, currencyEnum } from "./enums.js";
 
 export const users = pgTable("users", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   email:        text("email"),
@@ -36,8 +37,8 @@ export const users = pgTable("users", {
   whatsappOptIn:     boolean("whatsapp_opt_in").notNull().default(false),
 
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
-  createdAt:   timestamp("created_at",    { withTimezone: true }).notNull().defaultNow(),
-  updatedAt:   timestamp("updated_at",    { withTimezone: true }).notNull().defaultNow(),
+  createdAt:   timestamp("created_at",    { withTimezone: true }).notNull().default(NOW),
+  updatedAt:   timestamp("updated_at",    { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   emailIdx: uniqueIndex("users_tenant_email_idx").on(t.tenantId, t.email),
   phoneIdx: uniqueIndex("users_tenant_phone_idx").on(t.tenantId, t.phone),
@@ -54,7 +55,7 @@ export const socialAuthChallenges = pgTable("social_auth_challenges", {
 });
 
 export const userSessions = pgTable("user_sessions", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   userId:    text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
 
   token:     text("token").notNull(),
@@ -62,13 +63,13 @@ export const userSessions = pgTable("user_sessions", {
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   tokenIdx: uniqueIndex("user_sessions_token_idx").on(t.token),
 }));
 
 export const savedPassengers = pgTable("saved_passengers", {
-  id:     text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:     text("id").primaryKey().default(UUID),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
 
   firstName:       text("first_name").notNull(),
@@ -81,6 +82,6 @@ export const savedPassengers = pgTable("saved_passengers", {
   passportCountry: text("passport_country"),
 
   isDefault: boolean("is_default").notNull().default(false),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });

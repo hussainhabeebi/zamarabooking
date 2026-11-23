@@ -11,7 +11,7 @@ Checked against the code, the merged PRs and the GitHub Actions deploy history, 
 | Website | `main` at `f7059fb` (includes PR #92's website part) | Automatically, by `deploy-web.yml`, on every merge that touches `apps/web` |
 | API (`zamra-api`) | "Akbar API booking `ea0d133` on `053fa95`", version `481d30cb…` (19 Nov, PR #90) | Manually, through a release workflow |
 | Admin (`zamra-admin`) | Most likely `Akbar-API-booking-admin-8cf5d98…-on-1402e86…` (16 Nov, PR #77). `mode=validate` confirms this. | Manually, through a release workflow |
-| Database | Postgres on Neon; migrations up to **0014** | Only through release workflows |
+| Database | Cloudflare D1 (SQLite), binding `DB`; see [d1-database.md](d1-database.md) | `wrangler d1 migrations apply zamra-db --remote` |
 
 ## Requirement areas
 

@@ -1,11 +1,8 @@
 // Group fares (lib/group-fares.ts, routes/group-fares.ts, the MANUAL checkout in routes/book.ts,
-// Admin → Manual fares). Runs against a real PostgreSQL engine (PGlite, in memory) with the
-// repository's own migrations 0001–0014 — no network, no supplier calls, no payments.
+// Admin → Manual fares). Runs against SQLite (node:sqlite behind a D1 stand-in) with the
+// repository's own D1 migrations — no network, no supplier calls, no payments.
 import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
 import { Hono } from "hono";
 import * as schema from "@zamrabooking/db/schema";
 import {
@@ -16,11 +13,9 @@ import { lookupOfflineFare, searchManualFares } from "../src/lib/flight-sources.
 import { groupFareRoutes } from "../src/routes/group-fares.js";
 import { bookDirectRoutes } from "../src/routes/book.js";
 import { flightSourcesAdminRoutes } from "../src/routes/admin/flight-sources.js";
+import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
 
-const MIGRATIONS = new URL("../../../packages/db/drizzle/migrations/", import.meta.url);
-const migrationSql = (f: string) => readFileSync(new URL(f, MIGRATIONS), "utf8").replace(/CREATE EXTENSION[^;]*;/gi, "");   // gen_random_uuid is built in
-
-let pg: PGlite;
+let pg: TestSql;
 let db: any;
 const T = "tenant-group-test";
 
@@ -39,9 +34,7 @@ let env: any;
 const settings = (s: Record<string, unknown>) => env.TENANT_CACHE_KV.put(`admin_settings:${T}:integration:manual`, JSON.stringify({ enabled: false, sheetUrl: "", autoSync: false, ...s }));
 
 before(async () => {
-  pg = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) await pg.exec(migrationSql(f));
-  db = drizzle(pg, { schema });
+  ({ db, pg } = createTestDb());
   await pg.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Group test', 'group-test')`, [T]);
 });
 
@@ -69,7 +62,7 @@ const holdOf = async (bookingId: string) => (await pg.query<{ status: string; se
 
 async function addBooking(id: string, status: string) {
   await pg.query(`INSERT INTO bookings (id, tenant_id, channel, status, trip_type, cabin_class, origin, destination, departure_date, flight_data, adult_count, base_fare, taxes, markup, total_amount, currency, supplier, contact_email, contact_phone)
-    VALUES ($1, $2, 'B2C_WEB', $3, 'ONEWAY', 'ECONOMY', 'COK', 'DXB', now(), '{}'::jsonb, 1, 1, 0, 0, 1, 'INR', 'MANUAL', 'a@example.com', '9999999999')`, [id, T, status]);
+    VALUES ($1, $2, 'B2C_WEB', $3, 'ONEWAY', 'ECONOMY', 'COK', 'DXB', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{}', 1, 1, 0, 0, 1, 'INR', 'MANUAL', 'a@example.com', '9999999999')`, [id, T, status]);
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────
@@ -107,12 +100,6 @@ test("Admin group fields are validated; a plain manual fare stays a plain manual
   assert.equal(ok.minPax, 2);
 });
 
-test("migration 0014 can be applied again without changing anything", async () => {
-  await addFare();
-  await pg.exec(migrationSql("0014_group_fares.sql"));
-  assert.equal((await pg.query(`SELECT count(*)::int AS n FROM manual_fares`)).rows.length, 1);
-});
-
 // ── Seat inventory ───────────────────────────────────────────────────────────
 
 test("a reservation takes the seats and records a hold; too many seats are refused", async () => {
@@ -132,7 +119,7 @@ test("concurrent checkouts never oversell or allocate the same seats twice", asy
   const results = await Promise.all(Array.from({ length: 10 }, (_, i) => reserveGroupSeats(db, { tenantId: T, fareId: fare.id, bookingId: `c-${i}`, seats: 2 })));
   assert.equal(results.filter((r) => r.ok).length, 2);
   assert.equal(await seatsOf(fare.id), 1);
-  const held = (await pg.query<{ n: number }>(`SELECT COALESCE(SUM(seats), 0)::int AS n FROM manual_fare_seat_holds WHERE manual_fare_id = $1`, [fare.id])).rows[0].n;
+  const held = (await pg.query<{ n: number }>(`SELECT COALESCE(SUM(seats), 0) AS n FROM manual_fare_seat_holds WHERE manual_fare_id = $1`, [fare.id])).rows[0].n;
   assert.equal(held, 4);   // seats held = seats taken off the fare, nothing double-counted
 
   const last = await addFare({ seatsAvailable: 1, flightNumber: "6E1404" });
@@ -169,7 +156,7 @@ test("payment sells the held seats (once); expired unpaid holds and cancelled bo
   assert.equal(await confirmGroupSeats(db, T, "paid"), "ALREADY_SOLD");   // a retried payment message
   assert.equal(await confirmGroupSeats(db, T, "cancelled"), "SOLD");
   await pg.query(`UPDATE bookings SET status = 'CANCELLED' WHERE id = 'cancelled'`);
-  await pg.query(`UPDATE manual_fare_seat_holds SET expires_at = now() - interval '1 minute'`);   // every hold is past its time
+  await pg.query(`UPDATE manual_fare_seat_holds SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute')`);   // every hold is past its time
   assert.equal(await seatsOf(fare.id), 2);
 
   const r = await releaseGroupSeats(db);
@@ -188,7 +175,7 @@ test("paid after the hold was released: seats taken again if free, otherwise OVE
   const fare = await addFare({ seatsAvailable: 2 });
   await reserveGroupSeats(db, { tenantId: T, fareId: fare.id, bookingId: "late-1", seats: 2 });
   await addBooking("late-1", "PAYMENT_PENDING");
-  await pg.query(`UPDATE manual_fare_seat_holds SET expires_at = now() - interval '1 minute'`);
+  await pg.query(`UPDATE manual_fare_seat_holds SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute')`);
   await releaseGroupSeats(db);
   assert.equal(await seatsOf(fare.id), 2);
   assert.equal(await confirmGroupSeats(db, T, "late-1"), "RETAKEN");
@@ -198,7 +185,7 @@ test("paid after the hold was released: seats taken again if free, otherwise OVE
   const other = await addFare({ seatsAvailable: 1, flightNumber: "6E1405" });
   await reserveGroupSeats(db, { tenantId: T, fareId: other.id, bookingId: "late-2", seats: 1 });
   await addBooking("late-2", "PAYMENT_PENDING");
-  await pg.query(`UPDATE manual_fare_seat_holds SET expires_at = now() - interval '1 minute' WHERE booking_id = 'late-2'`);
+  await pg.query(`UPDATE manual_fare_seat_holds SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute') WHERE booking_id = 'late-2'`);
   await releaseGroupSeats(db);
   assert.equal((await reserveGroupSeats(db, { tenantId: T, fareId: other.id, bookingId: "someone-else", seats: 1 })).ok, true);
   assert.equal(await confirmGroupSeats(db, T, "late-2"), "OVERSOLD");
@@ -249,7 +236,7 @@ test("Admin price changes are what checkout quotes; deactivated and party-size p
   assert.ok("fare" in q2 && q2.fare.totalFare === 34000);
   assert.deepEqual(await lookupOfflineFare(env, db, T, "MANUAL", fare.id, { adults: 1, children: 0, infants: 0 }),
     { reason: "GROUP_FARE_PARTY", message: "This group fare is for at least 2 travellers (adults and children)." });
-  await pg.query(`UPDATE manual_fares SET is_active = false WHERE id = $1`, [fare.id]);
+  await pg.query(`UPDATE manual_fares SET is_active = 0 WHERE id = $1`, [fare.id]);
   assert.deepEqual(await lookupOfflineFare(env, db, T, "MANUAL", fare.id, pax), { reason: "NOT_FOUND" });
 });
 
@@ -434,7 +421,7 @@ test("Admin create / update shows on the website at once and is written to the a
   await send(admin, "PUT", `/manual/fares/${fare.id}`, form({ published: false, seats_seen: "30" }));
   assert.deepEqual(((await (await web("/api/group-fares")).json()) as any).fares, []);
 
-  const log = (await pg.query<any>(`SELECT action, before, after FROM audit_logs WHERE entity = 'ManualFare' ORDER BY created_at`)).rows;
+  const log = (await pg.query<any>(`SELECT action, before, after FROM audit_logs WHERE entity = 'ManualFare' ORDER BY created_at, rowid`)).rows;
   assert.deepEqual(log.map((l) => l.action), ["MANUAL_FARE_CREATED", "MANUAL_FARE_UPDATED", "MANUAL_FARE_UPDATED"]);
   assert.equal(log[1].before.adultFare, "32000.00");
   assert.equal(log[1].after.adultFare, "29500.00");
@@ -461,7 +448,7 @@ test("Admin can't delete or un-group a group fare with bookings; sheet fares can
   const [sheet] = await db.insert(schema.manualFares).values({ tenantId: T, source: "SHEET", travelDate: future(10), origin: "COK", destination: "DXB",
     airline: "6E", flightNumber: "6E1", departureTime: "10:00", arrivalTime: "12:00", adultFare: "1000" }).returning();
   assert.equal((await send(admin, "PUT", `/manual/fares/${sheet.id}`, form())).status, 400);
-  const actions = (await pg.query<any>(`SELECT action FROM audit_logs ORDER BY created_at`)).rows.map((r) => r.action);
+  const actions = (await pg.query<any>(`SELECT action FROM audit_logs ORDER BY created_at, rowid`)).rows.map((r) => r.action);
   assert.ok(actions.includes("MANUAL_FARE_DELETED"));
 });
 

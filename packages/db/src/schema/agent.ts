@@ -1,12 +1,13 @@
 import {
   pgTable, text, boolean, decimal, timestamp, uniqueIndex, index, jsonb, date, integer, primaryKey,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 import { tenants } from "./tenant.js";
 import { regionEnum, currencyEnum, agentStatusEnum } from "./enums.js";
 
 export const agents = pgTable("agents", {
-  id:       text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:       text("id").primaryKey().default(UUID),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
 
   businessName: text("business_name").notNull(),
@@ -35,8 +36,8 @@ export const agents = pgTable("agents", {
   approvedAt:    timestamp("approved_at",    { withTimezone: true }),
   approvedById:  text("approved_by_id"),
 
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   emailIdx: uniqueIndex("agents_tenant_email_idx").on(t.tenantId, t.email),
   statusIdx: index("agents_tenant_status_idx").on(t.tenantId, t.status),
@@ -56,7 +57,7 @@ export const agentActivityDaily = pgTable("agent_activity_daily", {
 }));
 
 export const agentDocuments = pgTable("agent_documents", {
-  id:      text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:      text("id").primaryKey().default(UUID),
   agentId: text("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
 
   docType:  text("doc_type").notNull(),   // KYC_PAN | KYC_AADHAAR | IATA_CERT | TRADE_LICENSE
@@ -64,7 +65,7 @@ export const agentDocuments = pgTable("agent_documents", {
   fileName: text("file_name").notNull(),
   mimeType: text("mime_type"),
 
-  uploadedAt:    timestamp("uploaded_at",    { withTimezone: true }).notNull().defaultNow(),
+  uploadedAt:    timestamp("uploaded_at",    { withTimezone: true }).notNull().default(NOW),
   verifiedAt:    timestamp("verified_at",    { withTimezone: true }),
   verifiedById:  text("verified_by_id"),
 });
@@ -72,7 +73,7 @@ export const agentDocuments = pgTable("agent_documents", {
 // Agency service requests: deposits, visa, packages, hotels, groups, amendments,
 // offline bookings, support tickets and leads from the agency mini-site.
 export const agentRequests = pgTable("agent_requests", {
-  id:        text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:        text("id").primaryKey().default(UUID),
   tenantId:  text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   agentId:   text("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   userId:    text("user_id"),
@@ -86,25 +87,25 @@ export const agentRequests = pgTable("agent_requests", {
   currency:  text("currency"),
   adminNote: text("admin_note"),
   dueAt:     timestamp("due_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   agentIdx:  index("agent_requests_agent_idx").on(t.agentId, t.createdAt),
   statusIdx: index("agent_requests_tenant_status_idx").on(t.tenantId, t.status, t.type, t.createdAt),
 }));
 
 export const agentRequestMessages = pgTable("agent_request_messages", {
-  id:          text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:          text("id").primaryKey().default(UUID),
   requestId:   text("request_id").notNull().references(() => agentRequests.id, { onDelete: "cascade" }),
   userId:      text("user_id"),
   fromStaff:   boolean("from_staff").notNull().default(false),
   message:     text("message").notNull(),
   attachments: jsonb("attachments").$type<{ key: string; name: string; type: string; size: number }[]>().notNull().default([]),
-  createdAt:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:   timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 export const agentQuotes = pgTable("agent_quotes", {
-  id:            text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:            text("id").primaryKey().default(UUID),
   tenantId:      text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   agentId:       text("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   userId:        text("user_id"),
@@ -116,11 +117,11 @@ export const agentQuotes = pgTable("agent_quotes", {
   currency:      text("currency").notNull().default("INR"),
   expiresAt:     timestamp("expires_at", { withTimezone: true }).notNull(),
   viewedAt:      timestamp("viewed_at", { withTimezone: true }),
-  createdAt:     timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:     timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 });
 
 export const agentTravellers = pgTable("agent_travellers", {
-  id:             text("id").primaryKey().default(sql`gen_random_uuid()`),
+  id:             text("id").primaryKey().default(UUID),
   agentId:        text("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   type:           text("type").notNull().default("ADULT"),
   firstName:      text("first_name").notNull(),
@@ -133,6 +134,6 @@ export const agentTravellers = pgTable("agent_travellers", {
   phone:          text("phone"),
   email:          text("email"),
   groupName:      text("group_name"),
-  createdAt:      timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt:      timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt:      timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+  updatedAt:      timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
 });

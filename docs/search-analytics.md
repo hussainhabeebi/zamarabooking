@@ -58,85 +58,12 @@ The website sends tracking in the JSON body (`tracking: { client: "web", visitor
 
 > To improve our service we record, on our own servers, the flight searches made on ZamraBooking.com (route, dates, number of travellers, cabin, the lowest fare shown) together with a random identifier stored in a first-party cookie ("zb_vid", kept for 12 months), the type of device and the country. We do not record your IP address or browser details, and we do not link searches to your name, email or phone unless you are signed in to your account. Browsers that send a "Global Privacy Control" or "Do Not Track" signal are not given the identifier. Search records are deleted after 13 months. We use them only to understand which routes and dates our customers look for and to improve our service.
 
-## Database and backup
+## Database
 
-- **Where the data lives.** The production database is **Postgres hosted on Neon**:
-  - `packages/db` uses the Neon driver with the `DATABASE_URL` secret;
-  - the Worker reaches it **directly** through its own `DATABASE_URL` Worker secret (`neon-http`, see `apps/api/src/middleware/tenant.ts`). A Cloudflare **Hyperdrive** config (`32010b9c…`) is bound to the Worker but the code does not use it; Hyperdrive stores no data and has no backups. Its origin host is still the best read-only evidence that the GitHub `DATABASE_URL` is the same database, because the Worker's own secret can't be read back;
-  - there is no Cloudflare D1 database for the API.
-- **Backup.** The release workflow takes the backup itself, on Cloudflare R2 (nothing is done in Neon):
-  - a full `pg_dump` (custom format, read-only), checked with `pg_restore --list`;
-  - encrypted with `DB_BACKUP_PASSPHRASE` (AES-256), checked to decrypt back to the same archive;
-  - uploaded with a manifest (sha256, size, server version, time) to the private R2 bucket `zamra-db-backups`;
-  - read back from R2 and compared, all **before** the migration. If any step fails, nothing is migrated.
-- **Wrong-database guard.** The workflow refuses to run if the GitHub `DATABASE_URL` host is not the origin of the Worker's Hyperdrive config.
-- **Restore (only if ever needed, with separate approval):**
-  1. Download the `.dump.enc` from R2.
-  2. Decrypt it: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASSPHRASE`.
-  3. Run `pg_restore` into a new, empty database, and check it before any switch.
-  4. This migration only adds two tables, so the normal rollback never needs a restore.
-
-### One-time setup before the first run (needs your approval)
-
-1. **R2 bucket:** Cloudflare dashboard → R2 → create a **private** bucket `zamra-db-backups`, with no public access. A lifecycle rule (e.g. delete after 90 days) is optional.
-2. **Backup token:** create a separate Cloudflare API token ("Start from scratch") with these permissions, all on the zamra account, and no IP filtering:
-   - Account · Workers R2 Storage · Edit
-   - Account · Hyperdrive · Read
-   - Account · Workers KV Storage · Read
-
-   Save it as the GitHub Actions secret `CLOUDFLARE_BACKUP_TOKEN`. Deploys keep using `CLOUDFLARE_API_TOKEN`. The workflow checks the token before touching the database.
-3. **Passphrase:** add a GitHub Actions secret `DB_BACKUP_PASSPHRASE` (24+ random characters) and keep a copy in your password manager. Without it the backup can't be decrypted.
-
-## Release (separate approvals)
-
-0. **Validate first (changes nothing).** Run the same workflow with `mode` = `validate` and `authorization` = `VALIDATE_SEARCH_ANALYTICS_NO_CHANGES`. The other inputs have the current values as defaults. It may run from a review branch; the other modes run from `main` only.
-
-   | Job | What it checks (no migration, no deploy, no setting changed) |
-   |---|---|
-   | verify | Release scope (allowlist, only 0015, `CREATE`-only SQL) and `scripts/check-release-workflow-modes.py`: no job that migrates, deploys, rolls back or writes settings can run in validate. |
-   | test | API release tree: typecheck and the search-analytics + regression tests. |
-   | test-admin | Admin release tree: typecheck and build. Not deployed. |
-   | backup | Every secret is present and usable: R2 bucket, passphrase, deploy token (read-only deployment lists), backup token (Hyperdrive read). `DATABASE_URL` host = Hyperdrive origin. A **real encrypted backup** in R2 under `search-analytics-0015-validate/`, then downloaded again, decrypted, checksum-matched and **restored into a throwaway Postgres on the runner**; bookings / users / payments row counts must match production. Every production database session is read-only (`default_transaction_read_only=on`). |
-   | live-check | API `/health`; the live API and Admin are the builds named by the inputs (prints their version IDs = the release's rollback targets); search tracking OFF; 0014 present, 0015 not applied; tenant `zamra` present and the latest booking time (evidence it is the live database). |
-   | validation-report | One table in the run summary. Fails if any check failed. |
-
-   The only thing validate writes is the backup in R2.
-
-1. **Merge the PR.** The website deploys through `deploy-web.yml`. It behaves the same until the API is released, and records nothing until tracking is switched on.
-2. **Run Actions → "Release - Search analytics (migration 0015 + API + Admin)"** with:
-
-   | Input | Value |
-   |---|---|
-   | `mode` | `deploy` |
-   | `api_base_sha` | The commit in the latest zamra-api deploy message |
-   | `admin_files_base_sha` | The sha in the latest zamra-admin deploy message |
-   | `pr_base_sha`, `pr_head_sha` | This PR's base and head |
-   | `authorization` | `DEPLOY_SEARCH_ANALYTICS_WITH_MIGRATION_0015` |
-
-   It runs these jobs in order:
-
-   | Job | What it does |
-   |---|---|
-   | verify | Every file is on the allowlist; the migration contains only `CREATE` statements. |
-   | test | The test suites on the live API tree. |
-   | backup | Checks the R2 bucket, the passphrase, and that `DATABASE_URL` is the Hyperdrive origin. Then dumps, verifies, encrypts, uploads and reads back. |
-   | migrate | **0015 only**, in one transaction. Checks that no existing table changed shape and that the new tables are empty. |
-   | deploy-api, deploy-admin | Each checks that the live version is the expected baseline, then deploys, printing the **ROLLBACK TARGET** versions. |
-   | verify-off | `/health` is OK, the Admin switch is absent or `false` (**tracking OFF**), and both analytics tables are still empty. |
-   | release-report | Run summary: new API / Admin version IDs, rollback targets, backup location, rollback inputs. |
-
-   The backup job in deploy mode also downloads, decrypts and restores the backup before anything is migrated.
-
-3. **Admin → Analytics → Turn on** — only when you decide.
-
-## Rollback
-
-| What | How |
-|---|---|
-| Stop recording | Admin → Analytics → **Turn off** (immediate). |
-| Code | Run the same workflow with `mode=rollback`, the printed version IDs and `ROLLBACK_SEARCH_ANALYTICS`. The two tables stay, unused. |
-| Analytics data | `mode=drop-analytics-tables` with `DROP_SEARCH_ANALYTICS_TABLES` drops only the two analytics tables. |
-| Whole database | Restore from the R2 backup above. Not expected: 0015 changes no existing data. |
+The analytics tables (`search_events`, `site_visits`) live in Cloudflare D1 with the rest of the
+data (see [d1-database.md](d1-database.md)). The Postgres-era release workflow
+(`release-search-analytics.yml`, Neon backup to R2, migration 0015 / rollback) was removed with the
+move to D1.
 
 ## Follow-up after the Admin release
 
@@ -146,7 +73,7 @@ Group fare bookings (`/group-fares`) are matched to searches only by the signed-
 
 ## Tests
 
-- **`apps/api/test/search-analytics.test.ts`** (24 tests): real Postgres (PGlite) with migrations 0001–0015. Covers:
+- **`apps/api/test/search-analytics.test.ts`** (24 tests): SQLite (D1 stand-in, node:sqlite) with the D1 migrations. Covers:
   - deduplication and concurrency
   - exclusions
   - the answer staying byte-for-byte the same

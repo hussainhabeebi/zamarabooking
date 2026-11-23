@@ -1,17 +1,14 @@
 // Automatic Akbar status checks (lib/akbar-auto-check.ts) and the ticket-number e-ticket update
-// (akbar-booking-runner updateIssuedTickets). Real PostgreSQL engine (PGlite) with the repository's
+// (akbar-booking-runner updateIssuedTickets). SQLite (D1 stand-in, node:sqlite) with the repository's
 // migrations; Akbar is never called (the refresh is a recorded fake), no email is sent.
 import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
+import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
 import * as schema from "@zamrabooking/db/schema";
 import { akbarAutoCheck, AUTO_CHECK_MAX_PER_RUN, AUTO_CHECK_WINDOW_MS, runAkbarAutoChecks } from "../src/lib/akbar-auto-check.js";
 import { updateIssuedTickets } from "../src/lib/akbar-booking-runner.js";
 
-const MIGRATIONS = new URL("../../../packages/db/drizzle/migrations/", import.meta.url);
-let pg: PGlite;
+let pg: TestSql;
 let db: any;
 const T = "tenant-auto-check";
 const NOW = new Date("2026-11-20T10:00:00Z");
@@ -30,11 +27,7 @@ let env: any;
 let sent: any[];
 
 before(async () => {
-  pg = new PGlite();
-  for (const f of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
-    await pg.exec(readFileSync(new URL(f, MIGRATIONS), "utf8").replace(/CREATE EXTENSION[^;]*;/gi, ""));
-  }
-  db = drizzle(pg, { schema });
+  ({ db, pg } = createTestDb());
   await pg.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Auto check', 'auto-check')`, [T]);
 });
 
@@ -56,7 +49,7 @@ async function addBooking(o: Over = {}) {
   const flightData = { akbarBooking: { legs, startedAt: hoursAgo(2), runs: 1, outcome: o.outcome ?? "TICKETED" }, offline: { supplier: "AKBAR", ...(o.resolution ? { resolution: o.resolution } : {}) } };
   await pg.query(`INSERT INTO bookings (id, tenant_id, channel, status, trip_type, cabin_class, origin, destination, departure_date, flight_data, adult_count,
       base_fare, taxes, markup, total_amount, currency, supplier, pnr, ticket_numbers, contact_email, contact_phone, created_at)
-    VALUES ($1, $2, 'B2C_WEB', $3, 'ONEWAY', 'ECONOMY', 'COK', 'DXB', $4, $5::jsonb, 1, 11045, 0, 0, 11045, 'INR', 'AKBAR', $6, $7, 'guest@example.com', '+919999999999', $8)`,
+    VALUES ($1, $2, 'B2C_WEB', $3, 'ONEWAY', 'ECONOMY', 'COK', 'DXB', $4, $5, 1, 11045, 0, 0, 11045, 'INR', 'AKBAR', $6, $7, 'guest@example.com', '+919999999999', $8)`,
     [id, T, o.status ?? "TICKETED", new Date(NOW.getTime() + (o.departsInHours ?? 72) * 3600_000).toISOString(), JSON.stringify(flightData),
       (o.status ?? "TICKETED") === "TICKETED" ? "56SPZN" : null, o.tickets ?? [], hoursAgo(o.createdHoursAgo ?? 2)]);
   const [row] = (await pg.query<any>(`SELECT * FROM bookings WHERE id = $1`, [id])).rows;

@@ -305,7 +305,7 @@ flightSourcesAdminRoutes.put("/manual/fares/:id", zValidator("json", fareBody), 
   // checkout that took seats meanwhile is never undone by this save.
   const seen = Number(body.seats_seen);
   const seats = before.isGroupFare && fare.isGroupFare && body.seats_seen != null && body.seats_seen !== "" && Number.isInteger(seen)
-    ? sql`GREATEST(${manualFares.seatsAvailable} + ${(seatsAvailable ?? 0) - seen}, 0)`
+    ? sql`max(${manualFares.seatsAvailable} + ${(seatsAvailable ?? 0) - seen}, 0)`
     : seatsAvailable;
   const [row] = await db.update(manualFares).set({ ...changes, seatsAvailable: seats as number, updatedAt: new Date() })
     .where(and(eq(manualFares.id, id), eq(manualFares.tenantId, tenantId))).returning();

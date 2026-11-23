@@ -2,7 +2,8 @@
 // No foreign keys on purpose: links to bookings / users / tenants are kept by the code.
 import {
   pgTable, text, boolean, integer, smallint, decimal, timestamp, jsonb, date, char, index, uniqueIndex, primaryKey,
-} from "drizzle-orm/pg-core";
+} from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 import { sql } from "drizzle-orm";
 
 export const searchEvents = pgTable("search_events", {
@@ -32,8 +33,8 @@ export const searchEvents = pgTable("search_events", {
   device:           text("device"),
   country:          char("country", { length: 2 }),
   repeatCount:      integer("repeat_count").notNull().default(1),
-  firstSeenAt:      timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
-  lastSeenAt:       timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  firstSeenAt:      timestamp("first_seen_at", { withTimezone: true }).notNull().default(NOW),
+  lastSeenAt:       timestamp("last_seen_at", { withTimezone: true }).notNull().default(NOW),
   fareSelectedAt:   timestamp("fare_selected_at", { withTimezone: true }),
   bookingId:        text("booking_id"),
 }, (t) => ({
@@ -54,7 +55,7 @@ export const siteVisits = pgTable("site_visits", {
   device:      text("device"),
   country:     char("country", { length: 2 }),
   landingPath: text("landing_path"),
-  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({
   pk:     primaryKey({ columns: [t.tenantId, t.day, t.visitorHash] }),
   dayIdx: index("site_visits_tenant_day_idx").on(t.tenantId, t.day),

@@ -1,4 +1,5 @@
-import { pgEnum } from "drizzle-orm/pg-core";
+import { pgEnum } from "./columns.js";
+import { NOW, UUID, textArray } from "./columns.js";
 
 export const regionEnum = pgEnum("region", ["INDIA", "GCC"]);
 export const currencyEnum = pgEnum("currency", ["INR", "AED", "USD"]);

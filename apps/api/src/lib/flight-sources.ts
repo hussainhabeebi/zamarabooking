@@ -490,10 +490,11 @@ export async function syncManualFaresSheet(env: Env, db: Db, tenantId: string, f
     return finish({ at, ok: false, imported: 0, skipped: parsed.skipped, errors: parsed.errors });
   }
   const deleteOld = db.delete(manualFares).where(and(eq(manualFares.tenantId, tenantId), eq(manualFares.source, "SHEET")));
-  // Postgres allows 65,535 parameters per statement (~25 per fare): insert in chunks.
+  // D1: over 100 parameters the values are written into the SQL (packages/db client), and a
+  // statement may be at most 100 KB — 100 fares (~25 KB) per insert keeps well under it.
   const inserts = [];
-  for (let i = 0; i < parsed.rows.length; i += 500) {
-    inserts.push(db.insert(manualFares).values(parsed.rows.slice(i, i + 500).map((r) => ({ ...r, tenantId }))));
+  for (let i = 0; i < parsed.rows.length; i += 100) {
+    inserts.push(db.insert(manualFares).values(parsed.rows.slice(i, i + 100).map((r) => ({ ...r, tenantId }))));
   }
   await db.batch([deleteOld, ...inserts]);
   return finish({ at, ok: true, imported: parsed.rows.length, skipped: parsed.skipped, errors: parsed.errors });
@@ -513,6 +514,6 @@ export async function syncAllManualFareSheets(env: Env, db: Db): Promise<Record<
 // Seats sold on a manual fare come off its allocation.
 export async function takeManualSeats(db: Db, tenantId: string, fareId: string, seats: number) {
   await db.update(manualFares)
-    .set({ seatsAvailable: sql`GREATEST(${manualFares.seatsAvailable} - ${seats}, 0)`, updatedAt: new Date() })
+    .set({ seatsAvailable: sql`max(${manualFares.seatsAvailable} - ${seats}, 0)`, updatedAt: new Date() })
     .where(and(eq(manualFares.id, fareId), eq(manualFares.tenantId, tenantId)));
 }

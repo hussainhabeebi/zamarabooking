@@ -9,6 +9,7 @@ import { z } from "zod";
 import { isOfflineSupplier } from "../../lib/flight-sources.js";
 import { issueOfflineTicket } from "../../lib/offline-ticket.js";
 import { eq, and, asc, desc, or } from "drizzle-orm";
+import { jsonSetPath } from "../../lib/sql-json.js";
 import type { Env, Variables } from "../../types.js";
 import { tripjackClientFor, parseBookingDetails } from "../../lib/trips.js";
 import { buildZip } from "../../lib/zip.js";
@@ -323,9 +324,8 @@ const refundAdminOnly = (role: string | undefined) => {
 
 // Claims offline.resolution on the booking row in one statement: only one caller can win.
 async function claimResolution(db: any, bookingId: string, resolution: FailedBookingResolution, allowOver: "REBOOK" | null) {
-  const value = JSON.stringify(resolution);
   const [row] = await db.update(bookings).set({
-    flightData: sql`jsonb_set(coalesce(${bookings.flightData}, '{}'::jsonb), '{offline}', coalesce(${bookings.flightData}->'offline', '{}'::jsonb) || jsonb_build_object('resolution', ${value}::jsonb))`,
+    flightData: jsonSetPath(bookings.flightData, ["offline", "resolution"], resolution),
     updatedAt: new Date(),
   }).where(and(eq(bookings.id, bookingId), eq(bookings.status, "CONFIRMED"),
     allowOver
@@ -361,7 +361,7 @@ bookingsAdminRoutes.post("/:id/akbar/refund", zValidator("json", z.object({
       refundStatus: "PENDING", adminNote: `${resolution.at.slice(0, 16)} REFUND by ${userId ?? "admin"}: ${reason}`,
     }).returning();
     await db.update(bookings).set({
-      flightData: sql`jsonb_set(${bookings.flightData}, '{offline,resolution,amendmentId}', to_jsonb(${amendment.id}::text))`, updatedAt: new Date(),
+      flightData: jsonSetPath(bookings.flightData, ["offline", "resolution", "amendmentId"], amendment.id), updatedAt: new Date(),
     }).where(eq(bookings.id, b.id));
     await logBookingEvent(c.env, b.id, "REFUND", "info", `Refund of ${amount.toFixed(2)} ${b.currency} started by staff (Akbar booking failed): ${reason}`, { amendmentId: amendment.id, userId });
 
