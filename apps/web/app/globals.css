@@ -677,6 +677,11 @@ select.currency-more option { color: #111827; background: #fff; }
 .login-field { display: flex; flex-direction: column; gap: 8px; color: #243a55; font-size: 13px; font-weight: 700; }
 .login-field input { width: 100%; min-height: 48px; padding: 11px 14px; border: 1px solid #cad5e2; border-radius: 10px; outline: 0; background: #fff; color: #10233e; font: 400 16px var(--font-body); }
 .login-field input:focus-visible { border-color: var(--color-primary); box-shadow: 0 0 0 3px #DCE8F6; }
+.login-password { position: relative; display: block; }
+.login-password input { padding-right: 72px; }
+.login-password button { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--color-primary); font: 700 13px var(--font-body); cursor: pointer; }
+.login-password button:hover { background: #EEF4FB; }
+.login-password button:focus-visible { outline: 3px solid #1E88D9; outline-offset: 1px; }
 .login-submit { width: 100%; min-height: 48px; margin-top: 3px; border: 0; border-radius: 10px; background: var(--color-primary); color: #fff; font: 700 15px var(--font-body); cursor: pointer; transition: background .2s, box-shadow .2s; }
 .login-submit:hover:not(:disabled) { background: #0A3A75; box-shadow: 0 6px 14px rgba(13,75,150, .16); }
 .login-submit:disabled { opacity: .7; cursor: default; }

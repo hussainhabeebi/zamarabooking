@@ -1,5 +1,6 @@
 "use client";
 import { useState, useRef, useEffect, type FormEvent } from "react";
+import { PasswordInput } from "../PasswordInput";
 
 type ChatMsg = {
   id: number;
@@ -276,8 +277,8 @@ export default function LoginPage() {
         <div className="wa-desktop-card">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="ZamraBooking" className="login-brand-logo" width="68" height="68" />
-          <h1 className="login-title">Welcome back</h1>
-          <p className="login-intro">Sign in to continue to your ZamraBooking account.</p>
+          <h1 className="login-title">Sign in</h1>
+          <p className="login-intro">Welcome back to ZamraBooking.</p>
           <DesktopLoginForm />
           <p className="login-signup-prompt">
             New to ZamraBooking? <a href="/signup">Create an account</a>
@@ -331,7 +332,7 @@ function DesktopLoginForm() {
         <input type="email" name="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
       </label>
       <label className="login-field">Password
-        <input type="password" name="password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} required />
+        <PasswordInput value={pass} onChange={setPass} autoComplete="current-password" />
       </label>
       <a href={`/forgot-password${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`} style={{ alignSelf: "flex-end", marginTop: -6, fontSize: 13, color: "#0D4B96", fontWeight: 600 }}>Forgot password?</a>
       <button
