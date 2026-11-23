@@ -82,17 +82,25 @@ export default function PayHeldFarePage() {
       {error && <p role="alert" style={{ color: "#b91c1c" }}>{error}</p>}
       {payable && phonePe && held.currency === "INR" && (
         <button type="button" onClick={() => pay("PHONEPE")} disabled={busy}
-          style={{ width: "100%", height: 52, border: 0, borderRadius: 14, background: "#5f259f", color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: busy ? .7 : 1, marginBottom: 10 }}>
-          {busy ? "Opening payment…" : "Pay with PhonePe (UPI, cards, net banking)"}
+          style={{ ...payButton, opacity: busy ? .7 : 1, marginBottom: 10 }}>
+          {busy ? "Opening payment…" : "PAYMENT"}
         </button>
       )}
       {payable && (nomod || !(phonePe && held.currency === "INR")) && (
         <button type="button" onClick={() => pay("NOMOD")} disabled={busy}
-          style={{ width: "100%", height: 52, border: 0, borderRadius: 14, background: "#0D4B96", color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: busy ? .7 : 1 }}>
-          {busy ? "Opening payment…" : phonePe && held.currency === "INR" ? "Pay by card" : "Pay now"}
+          style={phonePe && held.currency === "INR"
+            ? { width: "100%", height: 52, border: 0, borderRadius: 14, background: "#0D4B96", color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: busy ? .7 : 1 }
+            : { ...payButton, opacity: busy ? .7 : 1 }}>
+          {busy ? "Opening payment…" : phonePe && held.currency === "INR" ? "Pay by card" : "PAYMENT"}
         </button>
       )}
       <p style={{ marginTop: 18 }}><a href="/" style={{ color: "#0D4B96", fontWeight: 700, textDecoration: "none" }}>← Search flights</a></p>
     </main>
   );
 }
+
+// Generic payment button: no provider or wallet names, green with white text.
+const payButton: React.CSSProperties = {
+  width: "100%", height: 52, border: 0, borderRadius: 14, background: "#15803d", color: "#fff",
+  fontSize: 17, fontWeight: 800, letterSpacing: ".08em", cursor: "pointer", touchAction: "manipulation",
+};
