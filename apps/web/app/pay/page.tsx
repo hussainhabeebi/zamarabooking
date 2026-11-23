@@ -99,8 +99,8 @@ export default function PayHeldFarePage() {
   );
 }
 
-// Generic payment button: no provider or wallet names, green with white text.
+// Generic payment button: no provider or wallet names, blue with white text.
 const payButton: React.CSSProperties = {
-  width: "100%", height: 52, border: 0, borderRadius: 14, background: "#15803d", color: "#fff",
+  width: "100%", height: 52, border: 0, borderRadius: 14, background: "#0D4B96", color: "#fff",
   fontSize: 17, fontWeight: 800, letterSpacing: ".08em", cursor: "pointer", touchAction: "manipulation",
 };
