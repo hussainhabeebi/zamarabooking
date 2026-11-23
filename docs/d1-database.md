@@ -10,7 +10,7 @@ The platform uses one database, **Cloudflare D1** (SQLite), bound to the API Wor
 | Schema (Drizzle) | `packages/db/src/schema/*.ts` (column helpers in `columns.ts`) |
 | Client | `packages/db/src/client.ts`: `createDb(env.DB)`, `batchAll(db, [...])` |
 | Migrations | `packages/db/drizzle/d1/` (applied by wrangler, tracked in the `d1_migrations` table) |
-| Neon → D1 data export | `packages/db/scripts/export-neon-to-d1.ts` |
+| Keep the old tenant id | `scripts/d1-keep-tenant-id.mjs` (`pnpm db:keep-tenant-id`) |
 | Test database | `apps/api/test/fixtures/d1-sqlite.ts`: in-memory SQLite (node:sqlite) behind the D1 API |
 
 How values are stored:
@@ -24,33 +24,37 @@ D1 limits to keep in mind: 100 bound parameters per statement (the client writes
 when a statement needs more), 100 KB per SQL statement, no interactive transactions. Use one
 conditional statement, or `batchAll()` (a D1 batch runs as one transaction).
 
-## First-time setup
+## First-time setup (fresh D1, Neon left as it is)
 
-From `apps/api`:
+D1 starts empty: no data is copied from Neon, and nothing in Neon is changed or deleted. The
+API does not use Neon at all.
 
-1. `pnpm exec wrangler d1 create zamra-db` and put the printed `database_id` into `wrangler.toml`
-   (`[[d1_databases]]`, replacing `REPLACE_WITH_D1_DATABASE_ID`).
-2. `pnpm exec wrangler d1 migrations apply zamra-db --remote` (creates the tables and the
-   platform tenant / admin seed). The `deploy.yml` workflow runs this before deploying the API.
-3. Move the existing data (next section), then deploy the API.
-4. After the API runs on D1, remove the old Worker secret: `pnpm exec wrangler secret delete DATABASE_URL`,
-   and delete the Hyperdrive config and the `DATABASE_URL` GitHub secret.
+From the repository root:
 
-Local development: `pnpm db:migrate:local`, then `pnpm --filter @zamrabooking/api dev`.
+1. `cd apps/api && pnpm exec wrangler d1 create zamra-db`, and put the printed `database_id` into
+   `apps/api/wrangler.toml` (`[[d1_databases]]`, replacing `REPLACE_WITH_D1_DATABASE_ID`).
+2. `pnpm db:migrate` — creates the tables and the platform tenant (`zamra`), its supplier
+   configs, default markup rule and the `admin@zamrabooking.com` user (no password).
+3. `pnpm db:keep-tenant-id` — gives the new `zamra` tenant the id it had in Neon (read from the
+   `admin_settings:<tenantId>:…` keys in TENANT_CACHE_KV), so the saved Admin settings (Akbar,
+   TripJack, payments, manual fares, analytics, …) keep working. Run it before anyone books.
+4. Admin login: set the Worker secrets `PLATFORM_ADMIN_EMAIL` (your admin email) and
+   `PLATFORM_ADMIN_PASSWORD`, deploy the API, then call once
+   `curl -X POST https://api.zamrabooking.com/api/auth/admin-init`.
+   It creates that SUPER_ADMIN user (or sets the password of the seeded admin). Sign in, then
+   delete `PLATFORM_ADMIN_PASSWORD` (`pnpm exec wrangler secret delete PLATFORM_ADMIN_PASSWORD`).
+   Other staff, agents and customers sign up / are added again from Admin.
+5. Optional clean-up: `pnpm exec wrangler secret delete DATABASE_URL` and the Hyperdrive config.
+   The Neon project itself can stay as an archive of the old data.
 
-## Moving the data from Neon
+The `deploy.yml` workflow applies new D1 migrations before each API deploy.
 
-Neon answers nothing while the project is over its quota (HTTP 402). Run the export once Neon is
-reachable again (quota reset or plan raised for a day):
+Local development: `pnpm db:migrate:local`, `pnpm db:keep-tenant-id --local` (optional), then
+`pnpm --filter @zamrabooking/api dev`.
 
-```sh
-NEON_DATABASE_URL="postgresql://…" pnpm db:export-neon --out neon-data.sql   # add --skip-logs to leave out log tables
-cd apps/api && pnpm exec wrangler d1 execute zamra-db --remote --file ../../neon-data.sql
-```
-
-The file first deletes every row in D1 (including the seed rows), then inserts all Neon rows, so
-the import replaces the D1 data and can be repeated. Rows over D1's 100 KB statement limit are left
-out and listed by the script (normally only very large log rows).
+What starts empty in D1: bookings, payments, wallets and their balances, agents, customers,
+staff accounts, manual fares, logs and analytics. They remain readable in Neon (when its quota
+allows) but the site no longer reads them.
 
 ## Schema changes
 

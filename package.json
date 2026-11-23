@@ -12,7 +12,7 @@
     "db:generate":    "pnpm --filter @zamrabooking/db generate",
     "db:migrate":     "pnpm --filter @zamrabooking/api exec wrangler d1 migrations apply zamra-db --remote",
     "db:migrate:local": "pnpm --filter @zamrabooking/api exec wrangler d1 migrations apply zamra-db --local",
-    "db:export-neon": "pnpm --filter @zamrabooking/db export-neon",
+    "db:keep-tenant-id": "node scripts/d1-keep-tenant-id.mjs",
     "deploy:api":     "pnpm --filter @zamrabooking/api deploy",
     "deploy:web":     "pnpm --filter @zamrabooking/web deploy",
     "deploy:portal":  "pnpm --filter @zamrabooking/portal deploy",
