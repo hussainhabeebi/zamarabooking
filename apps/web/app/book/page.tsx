@@ -593,6 +593,15 @@ export default function BookPage() {
 
   const cond = review?.conditions;
   const passportNeeded = isInternational || !!cond?.passportMandatory;
+  // Domestic (both airports known, same country): no nationality / passport fields unless the
+  // airline requires a passport for this fare. Unknown airports keep the fields (optional).
+  const isDomestic = useMemo(() => {
+    if (!fare) return false;
+    const fromC = AIRPORT_COUNTRY[fare.origin.toUpperCase()];
+    const toC   = AIRPORT_COUNTRY[fare.destination.toUpperCase()];
+    return !!fromC && !!toC && fromC === toC;
+  }, [fare]);
+  const showPassport = passportNeeded || !isDomestic;
   const ssrSegments = review?.segments ?? [];
   // Staff-ticketed fares (Akbar, Poomas, manual) have no priced baggage from the supplier.
   const staffTicketed = !!fare && fare.supplier.toUpperCase() !== "TRIPJACK";
@@ -722,12 +731,11 @@ export default function BookPage() {
     }
   }
 
-  // Every traveller must choose with or without additional baggage before booking.
+  // Additional baggage is optional: no choice means "Without additional baggage".
   function baggageChoiceProblem(): string | null {
     if (!staffTicketed && !tripjackBaggageOffered) return null;
     for (const [i, p] of passengers.entries()) {
       if (p.type === "INFANT") continue;
-      if (!p.bagChoice) return `Traveller ${i + 1}: choose "Without additional baggage" or ${staffTicketed ? '"Request additional baggage"' : '"With baggage"'}.`;
       if (p.bagChoice === "WITH" && staffTicketed && !Object.values(p.bagRequest).some(Boolean)) return `Traveller ${i + 1}: choose the extra weight for at least one flight, or select "Without additional baggage".`;
       if (p.bagChoice === "WITH" && !staffTicketed && !Object.values(p.bag).some(Boolean)) return `Traveller ${i + 1}: choose extra baggage for at least one flight, or select "Without additional baggage".`;
     }
@@ -1115,12 +1123,14 @@ export default function BookPage() {
                   <p className="intlBadge">✈ {cond?.passportMandatory ? "The airline requires passport details for this fare" : "International flight — passport details required"}</p>
                 )}
                 <div className="grid">
-                  <Input l="Nationality (e.g. IN, AE)" v={p.nationality} c={(v) => upd(i, "nationality", v.toUpperCase().slice(0, 2))} max={2} r={passportNeeded} />
-                  <Input l="Passport number" v={p.passportNumber} c={(v) => upd(i, "passportNumber", v)} r={passportNeeded} />
-                  <Input l="Passport expiry" t="date" v={p.passportExpiry} c={(v) => upd(i, "passportExpiry", v)} r={passportNeeded || (!!cond?.passportExpiryRequired && !!p.passportNumber)} />
-                  {(passportNeeded || p.passportNumber) && (
-                    <Input l="Passport issue date" t="date" v={p.passportIssueDate} c={(v) => upd(i, "passportIssueDate", v)} />
-                  )}
+                  {showPassport && <>
+                    <Input l="Nationality (e.g. IN, AE)" v={p.nationality} c={(v) => upd(i, "nationality", v.toUpperCase().slice(0, 2))} max={2} r={passportNeeded} />
+                    <Input l="Passport number" v={p.passportNumber} c={(v) => upd(i, "passportNumber", v)} r={passportNeeded} />
+                    <Input l="Passport expiry" t="date" v={p.passportExpiry} c={(v) => upd(i, "passportExpiry", v)} r={passportNeeded || (!!cond?.passportExpiryRequired && !!p.passportNumber)} />
+                    {(passportNeeded || p.passportNumber) && (
+                      <Input l="Passport issue date" t="date" v={p.passportIssueDate} c={(v) => upd(i, "passportIssueDate", v)} />
+                    )}
+                  </>}
                   {cond?.panApplicable && (
                     <Input l="PAN (optional)" v={p.panNumber} c={(v) => upd(i, "panNumber", v.toUpperCase().slice(0, 10))} ph="ABCDE1234F" max={10} />
                   )}
@@ -1131,10 +1141,10 @@ export default function BookPage() {
                 </div>
                 {p.type !== "INFANT" && staffTicketed && (
                   <fieldset className="bagChoice" aria-label={`Traveller ${i + 1} additional baggage`}>
-                    <legend>Additional baggage <span>Required</span></legend>
+                    <legend>Additional baggage</legend>
                     <div className="bagOptions">
-                      <label className={p.bagChoice === "NONE" ? "on" : ""}>
-                        <input type="radio" name={`bag-choice-${i}`} checked={p.bagChoice === "NONE"} onChange={() => setBagChoice(i, "NONE")} />
+                      <label className={p.bagChoice !== "WITH" ? "on" : ""}>
+                        <input type="radio" name={`bag-choice-${i}`} checked={p.bagChoice !== "WITH"} onChange={() => setBagChoice(i, "NONE")} />
                         <span><b>Without additional baggage</b><small>Travel with the allowance included in your fare.</small></span>
                       </label>
                       <label className={p.bagChoice === "WITH" ? "on" : ""}>
@@ -1167,10 +1177,10 @@ export default function BookPage() {
                     </div>
                     {tripjackBaggageOffered && (
                       <fieldset className="bagChoice" aria-label={`Traveller ${i + 1} additional baggage`}>
-                        <legend>Additional baggage <span>Required</span></legend>
+                        <legend>Additional baggage</legend>
                         <div className="bagOptions">
-                          <label className={p.bagChoice === "NONE" ? "on" : ""}>
-                            <input type="radio" name={`bag-choice-${i}`} checked={p.bagChoice === "NONE"} onChange={() => setBagChoice(i, "NONE")} />
+                          <label className={p.bagChoice !== "WITH" ? "on" : ""}>
+                            <input type="radio" name={`bag-choice-${i}`} checked={p.bagChoice !== "WITH"} onChange={() => setBagChoice(i, "NONE")} />
                             <span><b>Without additional baggage</b><small>Travel with the allowance included in your fare.</small></span>
                           </label>
                           <label className={p.bagChoice === "WITH" ? "on" : ""}>

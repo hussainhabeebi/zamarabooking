@@ -50,12 +50,16 @@ const { build } = qaRequire('esbuild');
       await expect(card.getByText(/As per airline/)).toHaveCount(0);
       await expect(card.getByText(/can't be bought online for this fare/)).toBeVisible();
       await expect(card.getByRole('link', { name: /WhatsApp/ })).toHaveAttribute('href', /wa\.me/);
-      // Each traveller must choose with or without additional baggage.
+      // Additional baggage is optional: each traveller starts on "Without additional baggage".
       const choices = page.getByRole('group', { name: /Traveller \d additional baggage/ });
       await expect(choices).toHaveCount(2);
       const t1 = page.getByRole('group', { name: 'Traveller 1 additional baggage' });
       await expect(t1.getByRole('radio')).toHaveCount(2);
-      await expect(t1.getByRole('radio', { checked: true })).toHaveCount(0);
+      await expect(t1.getByRole('radio', { checked: true })).toHaveCount(1);
+      await expect(t1.getByRole('radio', { name: /Without additional baggage/ })).toBeChecked();
+      await expect(t1.getByText('Required')).toHaveCount(0);
+      // International (BOM → DXB): passport fields are shown.
+      await expect(page.getByLabel('Passport number').first()).toBeVisible();
       await t1.getByRole('radio', { name: /Request additional baggage/ }).check();
       const out = page.getByRole('combobox', { name: 'Traveller 1 extra baggage request BOM to DXB' });
       await expect(out).toBeVisible();
