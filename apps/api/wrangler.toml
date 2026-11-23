@@ -64,7 +64,7 @@ max_batch_timeout = 2
 [[d1_databases]]
 binding         = "DB"
 database_name   = "zamra-db"
-database_id     = "REPLACE_WITH_D1_DATABASE_ID"
+database_id     = "28dff855-ace9-48fe-8f02-7d5b8122e8ce"
 migrations_dir  = "../../packages/db/drizzle/d1"
 
 # ── Durable Objects (per-tenant rate limiter) ─────────────────────
