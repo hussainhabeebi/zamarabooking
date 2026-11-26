@@ -30,6 +30,7 @@ import { buildBookingConfirmationMessage } from "./lib/notify.js";
 import { emailLayout, getEmailSettings, sendMail } from "./lib/email.js";
 import { emailShell, escapeHtml, money, notifyCustomer, sendCustomerWhatsApp, WEB_URL } from "./lib/customer-notify.js";
 import { isOfflineSupplier, takeManualSeats } from "./lib/flight-sources.js";
+import { sendPaymentReceived, sendTicketIssued } from "./lib/whatsapp-automation.js";
 import { confirmGroupSeats } from "./lib/group-fares.js";
 import { bookOnAkbar } from "./lib/akbar-booking-runner.js";
 import { baggageRequestSummary } from "./lib/baggage-request.js";
@@ -476,7 +477,11 @@ async function handlePaymentCaptured(
       `Payment confirmed — starting ${booking.supplier} booking (attempt ${attempt}${finalAttempt ? ", final" : ""})`,
       { orderId: data.orderId, gatewayPaymentId: data.gatewayPaymentId, amount: data.amount });
     if (isOfflineSupplier(booking.supplier)) await recordOfflinePayment(db, env, data, booking);
-    else await bookPaidBooking(db, env, data, booking, finalAttempt);
+    else {
+      // WhatsApp "payment received" before the supplier call (once per booking; never fails the booking).
+      await sendPaymentReceived(env, db, booking).catch((err) => console.error(`[wa-payment] booking ${booking.id}:`, err));
+      await bookPaidBooking(db, env, data, booking, finalAttempt);
+    }
   } catch (err) {
     await recordBookingError(env, booking.id, err, attempt);
     await logBookingEvent(env, booking.id, "QUEUE", "error",
@@ -555,6 +560,8 @@ async function recordOfflinePayment(
   await notifyCustomer(env, db, booking.tenantId, {
     email: booking.contactEmail, phone: booking.contactPhone, category: "booking",
     idempotencyKey: `offline-paid-${booking.id}`,
+    bookingId: booking.id, whatsappCategory: "payment",
+    whatsappTemplate: { key: "payment_received", bodyParams: [money(Number(booking.totalAmount), booking.currency), route, date, booking.pnr || booking.id.slice(0, 8).toUpperCase()] },
     subject: `Booking received: ${route} on ${date}`,
     html: emailShell("We've received your booking", `<p>Thank you — your payment of <b>${escapeHtml(money(Number(booking.totalAmount), booking.currency))}</b> for ${escapeHtml(route)}${flight ? ` (${escapeHtml(flight)})` : ""} on ${escapeHtml(date)} is confirmed.</p>
 <p>Our team is issuing your ticket now. You'll receive the e-ticket with the airline PNR by email shortly.</p>${offline.baggageRequest ? "<p>Your additional baggage request is <b>pending</b>: it is not confirmed or charged yet. We'll contact you with the airline's price before adding it.</p>" : ""}`, { label: "View my trip", href: tripsLink }),
@@ -973,7 +980,7 @@ async function handleNotifyOtp(
 ): Promise<void> {
   // WhatsApp Cloud API (authentication template) or the tenant's Leadvyne/Chatwoot inbox.
   const r = await sendCustomerWhatsApp(env, db, data.tenantId, {
-    phone: data.phone,
+    phone: data.phone, category: "otp",
     text: `Your ZamraBooking OTP is: *${data.otp}*\nValid for 10 minutes. Do not share this with anyone.`,
     template: { key: "otp", bodyParams: [data.otp], buttonUrlParam: data.otp },
   });
@@ -1048,7 +1055,10 @@ async function handleNotifyBookingConfirmation(
   }
 
   // WhatsApp — Cloud API template or Leadvyne/Chatwoot (the confirmation only; not again for a ticket-number update)
-  if (!ticketUpdate && booking.contactPhone) {
+  // Ticket numbers known: one "ticket issued" message (PNR + ticket numbers) instead of the confirmation.
+  if (booking.contactPhone && (ticketUpdate || (booking.ticketNumbers ?? []).length > 0)) {
+    await sendTicketIssued(env, db, booking).catch((err) => console.error(`[wa-ticket] booking ${booking.id}:`, err));
+  } else if (!ticketUpdate && booking.contactPhone) {
     const brandName = tenantRow?.name ?? "ZamraBooking";
     const waMessage = buildBookingConfirmationMessage({
       brandName,
@@ -1063,6 +1073,7 @@ async function handleNotifyBookingConfirmation(
     const depDate = fd.departureTime ? new Date(fd.departureTime as string).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
     const r = await sendCustomerWhatsApp(env, db, data.tenantId, {
       phone: booking.contactPhone, text: waMessage,
+      category: "booking", bookingId: booking.id, onceKey: `booking-confirmed:${booking.id}`,
       template: {
         key: "booking_confirmation",
         bodyParams: [brandName, booking.pnr ?? "-", `${fd.origin ?? booking.origin} → ${fd.destination ?? booking.destination}`, depDate || "-",

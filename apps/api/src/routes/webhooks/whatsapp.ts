@@ -2,11 +2,14 @@
 //
 //   GET  — subscription check: echoes hub.challenge when hub.verify_token = WHATSAPP_VERIFY_TOKEN
 //   POST — events, signed with X-Hub-Signature-256 (HMAC of the raw body, WHATSAPP_APP_SECRET):
-//          • message statuses: failed deliveries are logged
+//          • message statuses: delivered / read / failed recorded on whatsapp_logs
 //          • customer replies "STOP" / "START": price-alert opt-out / opt-in for that number
 
 import type { Context } from "hono";
 import type { Env, Variables } from "../../types.js";
+import { createDb } from "@zamrabooking/db";
+import { whatsappLogs } from "@zamrabooking/db/schema";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   DEFAULT_API_VERSION, DEFAULT_TEMPLATES, START_WORDS, STOP_WORDS, sendWaText, setWaOptOut, verifyMetaSignature,
 } from "../../lib/whatsapp-cloud.js";
@@ -25,6 +28,24 @@ interface WaWebhookBody {
       };
     }[];
   }[];
+}
+
+// Delivery status from Meta on the logged message: sent → delivered → read, or failed.
+// Statuses can arrive out of order, so a later state is never overwritten by an earlier one.
+const STATUS_FROM: Record<string, { to: string; from: string[] }> = {
+  delivered: { to: "DELIVERED", from: ["SENT"] },
+  read:      { to: "READ",      from: ["SENT", "DELIVERED"] },
+  failed:    { to: "FAILED",    from: ["SENT", "DELIVERED"] },
+};
+
+export async function updateDeliveryStatus(env: Env, providerId: string, status: string, error: string | null) {
+  const s = STATUS_FROM[status];
+  if (!s) return;
+  const db = createDb(env.DB);
+  await db.update(whatsappLogs)
+    .set({ status: s.to, updatedAt: new Date(), ...(s.to === "FAILED" && error ? { error } : {}) })
+    .where(and(eq(whatsappLogs.providerId, providerId), inArray(whatsappLogs.status, s.from)))
+    .catch((err) => console.error("[whatsapp-webhook] status update", err));
 }
 
 export function whatsappWebhookVerify(c: Ctx) {
@@ -53,10 +74,11 @@ export async function whatsappWebhook(c: Ctx) {
       const v = change.value;
       if (!v) continue;
       for (const st of v.statuses ?? []) {
+        const e = st.errors?.[0];
         if (st.status === "failed") {
-          const e = st.errors?.[0];
           console.error(`[whatsapp-webhook] message ${st.id} to …${(st.recipient_id ?? "").slice(-4)} failed: ${e?.code ?? "-"} ${e?.title ?? ""} ${e?.message ?? ""}`.trim());
         }
+        if (st.id && st.status) work.push(updateDeliveryStatus(c.env, st.id, st.status, e ? `${e.code ?? ""} ${e.title ?? e.message ?? ""}`.trim() : null));
       }
       for (const m of v.messages ?? []) {
         const text = m.text?.body ?? m.button?.text ?? "";

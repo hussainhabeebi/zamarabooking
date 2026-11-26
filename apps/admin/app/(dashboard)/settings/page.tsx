@@ -417,7 +417,11 @@ function WhatsAppSettings() {
       fare_drop:            { name: "zamra_fare_drop_ml",       language: "ml" },
       booking_confirmation: { name: "zamra_booking_confirm_v1", language: "en" },
       otp:                  { name: "zamra_otp",                language: "en" },
-    } as Record<"fare_drop" | "booking_confirmation" | "otp", { name: string; language: string }>,
+      payment_received:     { name: "zamra_payment_received",   language: "en" },
+      ticket_issued:        { name: "zamra_ticket_issued",      language: "en" },
+      trip_reminder:        { name: "zamra_trip_reminder",      language: "en" },
+      booking_reminder:     { name: "zamra_booking_reminder",   language: "en" },
+    } as Record<"fare_drop" | "booking_confirmation" | "otp" | "payment_received" | "ticket_issued" | "trip_reminder" | "booking_reminder", { name: string; language: string }>,
     platformCloud: false,
   });
   const [statusDetail, setStatusDetail] = useState("");
@@ -597,6 +601,10 @@ function WhatsAppSettings() {
                 ["fare_drop", "Fare drop alert"],
                 ["booking_confirmation", "Booking confirmation"],
                 ["otp", "OTP (authentication)"],
+                ["payment_received", "Payment received"],
+                ["ticket_issued", "Ticket issued"],
+                ["trip_reminder", "Trip reminder (day before)"],
+                ["booking_reminder", "Unfinished booking reminder"],
               ] as const).map(([key, label]) => (
                 <Fragment key={key}>
                   <div>

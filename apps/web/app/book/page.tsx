@@ -246,6 +246,7 @@ export default function BookPage() {
   const [passengers, setPassengers] = useState<Passenger[]>([emptyPassenger()]);
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [waOptIn, setWaOptIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [bookingUncertain, setBookingUncertain] = useState(false);
   // Booking saved as PAYMENT_PENDING; retrying only restarts the payment, never re-books.
@@ -754,6 +755,7 @@ export default function BookPage() {
       supplier:      fare.supplier,
       contactEmail:  email.trim(),
       contactPhone:  phone.trim(),
+      ...(waOptIn ? { whatsappOptIn: true } : {}),
       origin:        fare.origin,
       destination:   fare.destination,
       departureDate: fare.departureTime.slice(0, 10),
@@ -1255,6 +1257,10 @@ export default function BookPage() {
             <Input l="Email address" t="email" v={email} c={setEmail} r />
             <Input l="Mobile number" t="tel"   v={phone} c={setPhone} r ph="+91…" />
           </div>
+          <label className="wa-optin" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 10, fontSize: 13, color: "#475569" }}>
+            <input type="checkbox" checked={waOptIn} onChange={(e) => setWaOptIn(e.target.checked)} style={{ marginTop: 2 }} />
+            <span>Send me booking updates, trip reminders and a reminder if I don&apos;t finish this booking on WhatsApp. Reply STOP anytime to end reminders.</span>
+          </label>
         </section>
         {(cond?.gstApplicable || cond?.gstMandatory || !review) && (
           <section className="card">

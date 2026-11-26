@@ -19,7 +19,8 @@ import type { Env } from "../types.js";
 export const DEFAULT_API_VERSION = "v21.0";
 const GRAPH = "https://graph.facebook.com";
 
-export type WaTemplateKey = "fare_drop" | "booking_confirmation" | "otp";
+export type WaTemplateKey = "fare_drop" | "booking_confirmation" | "otp"
+  | "payment_received" | "ticket_issued" | "trip_reminder" | "booking_reminder";
 export interface WaTemplateRef { name: string; language: string }
 
 // Names and languages of the templates in docs/whatsapp-cloud-api.md.
@@ -27,6 +28,10 @@ export const DEFAULT_TEMPLATES: Record<WaTemplateKey, WaTemplateRef> = {
   fare_drop:            { name: "zamra_fare_drop_ml",       language: "ml" },
   booking_confirmation: { name: "zamra_booking_confirm_v1", language: "en" },
   otp:                  { name: "zamra_otp",                language: "en" },
+  payment_received:     { name: "zamra_payment_received",   language: "en" },
+  ticket_issued:        { name: "zamra_ticket_issued",      language: "en" },
+  trip_reminder:        { name: "zamra_trip_reminder",      language: "en" },
+  booking_reminder:     { name: "zamra_booking_reminder",   language: "en" },
 };
 
 export interface WaCloudConfig {
