@@ -7,6 +7,7 @@ import { serverTracking, type Tracking } from "../lib/visitor";
 import { redirect } from "next/navigation";
 import SearchResultControls, { ChangeDatesAction } from "./SearchResultControls";
 import { FareTools } from "./FareTools";
+import { TrackEvent } from "../components/TrackEvent";
 import FareOptionsList from "./FareOptionsList";
 import { LiveBaggageTag, LiveBaggageText } from "./LiveBaggage";
 import GroupFareResultCard from "./GroupFareResultCard";
@@ -240,6 +241,13 @@ export default async function SearchResultsPage({ searchParams }: SearchPageProp
             </div>
           )}
 
+          {params.origin && params.destination && (
+            <TrackEvent name="search" event={{
+              origin: params.origin.toUpperCase(), destination: params.destination.toUpperCase(),
+              departureDate: params.departureDate, returnDate: params.returnDate, adults, children, infants,
+              ...(cheapestPerAdult(allFares, adults) ? { value: cheapestPerAdult(allFares, adults)!, currency: String(allFares[0]?.currency ?? "INR") } : {}),
+            }} />
+          )}
           {/* Price calendar, price alert, baggage checker */}
           {params.origin && params.destination && params.departureDate && (
             <FareTools

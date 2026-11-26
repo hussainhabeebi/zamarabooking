@@ -4,6 +4,7 @@
 // nearby days, from recent searches), a "notify me when it drops" alert and a
 // link to the baggage checker.
 
+import { track } from "../lib/tracking";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { convertInr, type FxRates } from "../lib/fx";
 
@@ -109,6 +110,7 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(typeof d.error === "string" ? d.error : "Couldn't create the alert."); return; }
       try { localStorage.setItem("fare_alert_contact", value); } catch {}
+      track("generate_lead", { origin, destination, departureDate: date, ...(cheapest ? { value: cheapest, currency } : {}) });
       setDone(d.message ?? "Alert created.");
     } catch {
       setError("Couldn't reach the server. Please try again.");

@@ -31,6 +31,7 @@ import { emailLayout, getEmailSettings, sendMail } from "./lib/email.js";
 import { emailShell, escapeHtml, money, notifyCustomer, sendCustomerWhatsApp, WEB_URL } from "./lib/customer-notify.js";
 import { isOfflineSupplier, takeManualSeats } from "./lib/flight-sources.js";
 import { sendPaymentReceived, sendTicketIssued } from "./lib/whatsapp-automation.js";
+import { sendPurchaseConversion } from "./lib/ads-tracking.js";
 import { confirmGroupSeats } from "./lib/group-fares.js";
 import { bookOnAkbar } from "./lib/akbar-booking-runner.js";
 import { baggageRequestSummary } from "./lib/baggage-request.js";
@@ -476,6 +477,8 @@ async function handlePaymentCaptured(
     await logBookingEvent(env, booking.id, "QUEUE", "info",
       `Payment confirmed — starting ${booking.supplier} booking (attempt ${attempt}${finalAttempt ? ", final" : ""})`,
       { orderId: data.orderId, gatewayPaymentId: data.gatewayPaymentId, amount: data.amount });
+    // Meta Conversions API Purchase (only when the visitor accepted ads cookies; once per booking).
+    await sendPurchaseConversion(env, booking);
     if (isOfflineSupplier(booking.supplier)) await recordOfflinePayment(db, env, data, booking);
     else {
       // WhatsApp "payment received" before the supplier call (once per booking; never fails the booking).

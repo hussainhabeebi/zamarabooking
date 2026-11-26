@@ -2,6 +2,7 @@
 import { Fragment, useState, useEffect } from "react";
 import { API, apiHeaders } from "../../../lib/api";
 import EmailSettings from "./EmailSettings";
+import AdsSettings from "./AdsSettings";
 
 /* ── Small shared UI ────────────────────────────────────────────── */
 function Section({ color, title, badge, children }: {
@@ -800,6 +801,10 @@ export default function SettingsPage() {
 
       <Section color="#F59E0B" title="Email" badge="Resend">
         <EmailSettings />
+      </Section>
+
+      <Section color="#1877F2" title="Ads & Tracking" badge="GA4 · Google Ads · Meta">
+        <AdsSettings />
       </Section>
 
       <Section color="#25D366" title="WhatsApp Messaging" badge="Cloud API · Leadvyne">

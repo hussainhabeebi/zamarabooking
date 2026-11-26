@@ -23,6 +23,7 @@ import { emailLogs } from "@zamrabooking/db/schema";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { FOREIGN_CURRENCIES, getFx, getFxSettings, readAutoRates, refreshAutoRates, saveFxSettings, type FxSettings } from "../../lib/fx.js";
 import { DEFAULT_TEMPLATES } from "../../lib/whatsapp-cloud.js";
+import { getAdsSettings, saveAdsSettings } from "../../lib/ads-tracking.js";
 
 export const settingsAdminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -276,6 +277,36 @@ settingsAdminRoutes.put("/whatsapp", zValidator("json", whatsappSchema), async (
   };
 
   await saveSettings(c.env, tenantId, "whatsapp", merged);
+  return c.json({ ok: true });
+});
+
+// ── Ads & tracking (GTM / GA4, Google Ads, Meta Pixel + Conversions API) ─────────
+
+const adsSchema = z.object({
+  enabled:                z.boolean(),
+  gtmId:                  z.string().trim().toUpperCase().regex(/^(GTM-[A-Z0-9]{4,12})?$/, "GTM container ID looks like GTM-XXXXXXX").optional(),
+  ga4Id:                  z.string().trim().toUpperCase().regex(/^(G-[A-Z0-9]{4,15})?$/, "GA4 measurement ID looks like G-XXXXXXXXXX").optional(),
+  googleAdsId:            z.string().trim().toUpperCase().regex(/^(AW-\d{6,15})?$/, "Google Ads ID looks like AW-123456789").optional(),
+  googleAdsPurchaseLabel: z.string().trim().max(60).optional(),
+  googleAdsLeadLabel:     z.string().trim().max(60).optional(),
+  metaPixelId:            z.string().trim().regex(/^(\d{8,20})?$/, "Meta Pixel ID is a number").optional(),
+  metaCapiToken:          z.string().trim().max(500).optional(),   // blank keeps the saved token
+  metaTestEventCode:      z.string().trim().max(40).optional(),
+});
+
+settingsAdminRoutes.get("/ads", async (c) => {
+  const s = await getAdsSettings(c.env, c.get("tenantId"));
+  const { metaCapiToken, ...rest } = s;
+  return c.json({ ...rest, metaCapiToken: "", metaCapiTokenSet: Boolean(metaCapiToken) });
+});
+
+settingsAdminRoutes.put("/ads", zValidator("json", adsSchema, (result, c) => {
+  if (!result.success) return c.json({ error: result.error.issues[0]?.message ?? "Check the IDs" }, 400);
+}), async (c) => {
+  const tenantId = c.get("tenantId");
+  const body = c.req.valid("json");
+  const existing = await getAdsSettings(c.env, tenantId);
+  await saveAdsSettings(c.env, tenantId, { ...existing, ...body, metaCapiToken: body.metaCapiToken || existing.metaCapiToken });
   return c.json({ ok: true });
 });
 
