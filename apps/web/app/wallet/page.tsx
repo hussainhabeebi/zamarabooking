@@ -103,7 +103,7 @@ function WalletPage() {
 
   function shareReferral() {
     if (!referral) return;
-    const text = `Join me on ZamraBooking! Use my code ${referral.code} in your wallet and we both get ₹${referral.reward} when you book your first flight: https://zamrabooking.com/wallet`;
+    const text = `Join me on ZamraBooking! Use my code ${referral.code} in your wallet and we both get ₹${referral.reward} when you book your first flight: ${(referral as any).link ?? "https://zamrabooking.com/wallet"}`;
     if (navigator.share) navigator.share({ text }).catch(() => {});
     else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   }

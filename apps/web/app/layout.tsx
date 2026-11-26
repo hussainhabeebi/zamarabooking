@@ -4,6 +4,7 @@ import "./site-shell.css";
 import SiteNav from "./components/SiteNav";
 import SiteFooter from "./components/SiteFooter";
 import Tracking from "./components/Tracking";
+import ReferralCapture from "./components/ReferralCapture";
 
 export const metadata: Metadata = {
   title: "ZamraBooking",
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
         <SiteFooter />
         <Tracking />
+        <ReferralCapture />
       </body>
     </html>
   );
