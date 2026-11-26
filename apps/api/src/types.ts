@@ -69,6 +69,11 @@ export interface Env {
   WHATSAPP_APP_SECRET?:         string;   // Meta app secret: verifies /webhooks/whatsapp signatures
   WHATSAPP_VERIFY_TOKEN?:       string;   // any random string, entered in Meta's webhook setup
 
+  // Web Push (browser / mobile push for fare alerts, lib/web-push.ts, docs/web-push.md)
+  VAPID_PUBLIC_KEY?:  string;   // base64url, 65-byte P-256 public key (also shown to browsers)
+  VAPID_PRIVATE_KEY?: string;   // base64url, 32-byte private key
+  VAPID_SUBJECT?:     string;   // contact, e.g. mailto:support@zamrabooking.com
+
   // Leadvyne WhatsApp gateway
   LEADVYNE_API_KEY:       string;
   LEADVYNE_API_SECRET:    string;

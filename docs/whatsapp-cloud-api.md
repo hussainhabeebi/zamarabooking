@@ -9,7 +9,16 @@ as before for tenants that use it.
 | Fare drop alert (high priority) | `lib/fare-insights.ts` → `sendFareAlerts` (searches + the 4-hourly cron sweep) | `zamra_fare_drop_ml` (Malayalam) |
 | Booking confirmed | `queue-consumer.ts` → `handleNotifyBookingConfirmation` | `zamra_booking_confirm_v1` |
 | OTP | `queue-consumer.ts` → `handleNotifyOtp` | `zamra_otp` (authentication) |
+| Payment received | `lib/whatsapp-automation.ts` (queue, `PAYMENT_CAPTURED`) | `zamra_payment_received` |
+| Ticket issued (PNR + ticket numbers) | `handleNotifyBookingConfirmation`, sent instead of the confirmation once ticket numbers exist | `zamra_ticket_issued` |
+| Trip reminder (the day before, from 08:00 IST) | hourly cron, `runWhatsAppReminders` | `zamra_trip_reminder` |
+| Unfinished booking (1–23 h after an unpaid website booking; opted-in customers only) | hourly cron, `runWhatsAppReminders` | `zamra_booking_reminder` (Marketing) |
 | Booking received, fare on hold, low wallet, agency enquiries, e-ticket link | `notifyCustomer` / `sendCustomerWhatsApp` | none — plain text |
+
+Every message is written to `whatsapp_logs` (migration `0003_whatsapp_logs.sql`) with its type, template, booking
+and Meta's delivery status (sent → delivered → read, or failed, from the webhook). Admin → Analytics →
+**Notifications** shows the report. Queue retries never send a message twice: each automated message has a
+send-once key.
 
 Code: `apps/api/src/lib/whatsapp-cloud.ts` (client, config, opt-out), `lib/customer-notify.ts`
 (`sendCustomerWhatsApp`: Cloud API first, else Chatwoot), `routes/webhooks/whatsapp.ts` (webhook).
@@ -102,14 +111,53 @@ Your e-ticket has been sent to your email. Safe travels! ✈️
 Use Meta's authentication template with a **Copy code** button. Body variable `{{1}}` and the button
 both receive the code.
 
+### `zamra_payment_received` — **Utility**, en
+```
+💳 Payment received — {{1}}
+{{2}} on {{3}}
+Booking ref: {{4}}
+We're confirming your seats with the airline now. Your e-ticket follows shortly.
+```
+
+### `zamra_ticket_issued` — **Utility**, en
+```
+🎫 Ticket issued — {{1}} on {{2}}
+PNR: {{3}}
+Ticket no.: {{4}}
+Your e-ticket is in your email and under My Trips.
+```
+Button: *Visit website* `My Trips`, dynamic URL `https://zamrabooking.com/{{1}}` (the code sends `trips`).
+
+### `zamra_trip_reminder` — **Utility**, en
+```
+🧳 Trip reminder — {{1}} on {{2}} at {{3}}
+PNR: {{4}}
+Check in online 48–24 h before departure and reach the airport 3 hours early for international flights. Carry your passport / ID and e-ticket.
+```
+
+### `zamra_booking_reminder` — **Marketing**, en
+```
+✈️ Your {{1}} booking for {{2}} isn't finished yet.
+Fares change quickly — check today's live price and seats.
+```
+Footer `Reply STOP to stop reminders`. Button *Visit website* `Check price`, dynamic URL
+`https://zamrabooking.com/{{1}}` (the code sends a fresh search for the route and date; the live fare is
+re-checked before payment).
+
 ## Customer consent and opt-out
 
 - The price-alert form on the search page shows: *"By adding your number you agree to get price alerts
   on WhatsApp. Reply STOP anytime to end them."* Only numbers the customer types there (or at checkout)
   are messaged.
+- The booking page has an unticked box: *"Send me booking updates, trip reminders and a reminder if I don't
+  finish this booking on WhatsApp."* Ticking it stores the number in `bookings.whatsapp_phone`. Only these
+  bookings get the unfinished-booking reminder. It is never sent when the same customer (phone or email) has
+  since paid for that route and date.
+- Booking updates (payment, confirmation, ticket, trip reminder) go to the booking's phone number: the
+  customer asked for that booking.
 - Reply **STOP** (also `UNSUBSCRIBE`, `നിർത്തുക`) → the number is marked opted out
-  (`TENANT_CACHE_KV` key `wa_optout:<digits>`) and gets a confirmation. Price alerts are then skipped;
-  booking confirmations and OTPs the customer asked for still go.
+  (`TENANT_CACHE_KV` key `wa_optout:<digits>`) and gets a confirmation. Price alerts and unfinished-booking
+  reminders are then skipped; booking updates and OTPs the customer asked for still go.
 - Reply **START**, or create a new price alert with the number → opted in again.
 
 ## Staff tools

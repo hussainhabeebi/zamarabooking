@@ -237,7 +237,7 @@ analyticsAdminRoutes.get("/fare-alerts", async (c) => {
   const rows = inRange.sort((a, b) => b.createdAt - a.createdAt).map((a) => ({
     id: a.id, createdAt: new Date(a.createdAt).toISOString(), origin: a.origin, destination: a.destination, travelDate: a.date, currency: a.currency,
     seenPrice: a.seenPrice ?? null, targetPrice: a.targetPrice, lastNotifiedPrice: a.lastPrice, notifications: a.notifications,
-    email: customers ? a.email : maskEmail(a.email), phone: customers ? a.phone : maskPhone(a.phone),
+    email: customers ? a.email : maskEmail(a.email), phone: customers ? a.phone : maskPhone(a.phone), push: Boolean(a.push),
   }));
   if (wantsCsv(c)) {
     return csv(c, "fare-alerts", f, [
@@ -251,7 +251,7 @@ analyticsAdminRoutes.get("/fare-alerts", async (c) => {
     filters: f, customers, capped,
     summary: {
       active: alerts.length, created: inRange.length,
-      whatsapp: inRange.filter((a) => a.phone).length, email: inRange.filter((a) => a.email).length,
+      whatsapp: inRange.filter((a) => a.phone).length, email: inRange.filter((a) => a.email).length, push: inRange.filter((a) => a.push).length,
       notified: inRange.filter((a) => a.notifications > 0).length,
     },
     routes: [...routes.values()].sort((a, b) => b.alerts - a.alerts).slice(0, 50),

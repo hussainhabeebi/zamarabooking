@@ -5,6 +5,7 @@
 // link to the baggage checker.
 
 import { track } from "../lib/tracking";
+import { pushSupported, subscribeToPush } from "../lib/push";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { convertInr, type FxRates } from "../lib/fx";
 
@@ -90,6 +91,9 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
   const [target, setTarget] = useState(cheapest ? String(Math.floor(toShown(cheapest) * 0.95)) : "");
   useEffect(() => { if (cheapest) setTarget(String(Math.floor(toShown(cheapest) * 0.95))); }, [shownCurrency]); // eslint-disable-line react-hooks/exhaustive-deps
   const [contact, setContact] = useState("");
+  const [push, setPush] = useState(false);
+  const [canPush, setCanPush] = useState(false);
+  useEffect(() => { setCanPush(pushSupported()); }, []);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
   const [error, setError] = useState("");
@@ -100,12 +104,18 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
     e.preventDefault();
     const value = contact.trim();
     const isEmail = value.includes("@");
-    if (!value) { setError("Add your email or WhatsApp number."); return; }
+    if (!value && !push) { setError("Add your email or WhatsApp number."); return; }
     setBusy(true); setError("");
     try {
+      let subscription: PushSubscriptionJSON | undefined;
+      if (push) {
+        const r = await subscribeToPush();
+        if ("error" in r) { setError(r.error); return; }
+        subscription = r.subscription;
+      }
       const res = await fetch(`${API}/api/fares/alerts`, {
         method: "POST", headers: { ...HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ origin, destination, date, currency, targetPrice: toFare(Number(target)), ...(cheapest ? { seenPrice: cheapest } : {}), ...(isEmail ? { email: value } : { phone: value }) }),
+        body: JSON.stringify({ origin, destination, date, currency, targetPrice: toFare(Number(target)), ...(cheapest ? { seenPrice: cheapest } : {}), ...(value ? (isEmail ? { email: value } : { phone: value }) : {}), ...(subscription ? { push: subscription } : {}) }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(typeof d.error === "string" ? d.error : "Couldn't create the alert."); return; }
@@ -131,6 +141,11 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
       <label>Email or WhatsApp number
         <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="you@email.com or +971 50 123 4567" autoComplete="email" />
       </label>
+      {canPush && (
+        <label style={{ flexDirection: "row", alignItems: "center", gap: 8, fontWeight: 600 }}>
+          <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} style={{ width: "auto" }} /> Also notify me on this device (push notification)
+        </label>
+      )}
       {contact.trim() && !contact.includes("@") && <small>By adding your number you agree to get price alerts on WhatsApp. Reply STOP anytime to end them.</small>}
       {error && <small className="ft-err" role="alert">{error}</small>}
       <div className="ft-row">

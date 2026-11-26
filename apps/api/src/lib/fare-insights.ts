@@ -11,6 +11,7 @@
 import type { Env } from "../types.js";
 import type { Db } from "@zamrabooking/db";
 import { API_URL, WEB_URL, emailShell, escapeHtml, money, notifyCustomer } from "./customer-notify.js";
+import { sendPush, type PushSubscriptionJSON } from "./web-push.js";
 
 type KV = Env["FARE_CACHE_KV"];
 
@@ -21,6 +22,7 @@ export interface FareAlert {
   targetPrice: number;
   seenPrice?: number | null;      // cheapest fare per adult when the alert was created ("old price")
   email: string | null; phone: string | null;
+  push?: PushSubscriptionJSON | null;   // this browser / phone gets a push notification (lib/web-push.ts)
   createdAt: number;
   lastPrice: number | null;       // last price we told the customer about
   notifications: number;
@@ -204,5 +206,15 @@ export async function sendFareAlerts(env: Env, db: Db, due: { alert: FareAlert; 
         buttonUrlParam: book.slice(WEB_URL.length + 1),
       },
     });
+    if (alert.push) {
+      const r = await sendPush(env, alert.push, {
+        title: `Price drop ✈️ ${route}`,
+        body: `${when}: now ${money(price, alert.currency)} (was ${money(oldPrice, alert.currency)}${saving > 0 ? `, save ${money(saving, alert.currency)}` : ""}). Tap to book.`,
+        url: book, tag: `falert-${alert.id}`,
+      });
+      if (r.gone && left > 0) {
+        await env.FARE_CACHE_KV.put(`falert:${alert.tenantId}:${alert.id}`, JSON.stringify({ ...updated, push: null }), { expirationTtl: ttlUntil(alert.date) }).catch(() => {});
+      } else if (!r.ok && !r.gone) console.error(`[web-push] alert ${alert.id}: ${r.status ?? ""} ${r.error ?? ""}`);
+    }
   }
 }
