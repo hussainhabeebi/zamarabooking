@@ -8,6 +8,7 @@ import { DISPLAY_CURRENCIES, getFx, type ForeignCurrency } from "../lib/fx.js";
 import { agentNumberFrom, resolveAgentNumber, trackAgentActivity, type ResolvedAgent } from "../lib/agent-number.js";
 import { collectExchanges, persistExchanges, persistInBackground } from "../lib/api-exchanges.js";
 import { recordFareObservation, sendFareAlerts } from "../lib/fare-insights.js";
+import { recordFareHistory } from "../lib/fare-history.js";
 import { optionalAgentId } from "../lib/agent-markup.js";
 import { agentPricing, rulesFor } from "../lib/agent-program.js";
 import { akbarClient, getAkbarSettings, getAkbarToken, getPoomasSettings, rememberOfflineFares, searchManualFares } from "../lib/flight-sources.js";
@@ -606,6 +607,9 @@ async function runSearch(
         // Keyed by the fares' own currency (TripJack prices in INR even for an AED search):
         // the website converts calendar prices to the visitor's currency.
         const fareCurrency = String(pricedFares[0]?.currency ?? currency);
+        // Fare history (lowest fare per day) is independent: its failure never blocks the alerts.
+        await recordFareHistory(db, tenantId, { ...params, currency: fareCurrency }, pricedFares)
+          .catch((err) => console.error("[search] fare history update failed", err));
         const due = await recordFareObservation(c.env.FARE_CACHE_KV, tenantId, { ...params, currency: fareCurrency }, pricedFares);
         if (due.length) await sendFareAlerts(c.env, db, due);
       } catch (err) {

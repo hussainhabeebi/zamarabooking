@@ -203,6 +203,7 @@ export default function AnalyticsPage() {
               ["WhatsApp", (r) => r.phone ?? "—"], ["Email", (r) => r.email ?? "—"], ["Push", (r) => (r.push ? "Yes" : "—")],
             ]} />
           </Section>
+          <FareHistory query={String(query)} />
         </>
       )}
       {data && tab === "notifications" && (
@@ -403,6 +404,72 @@ function pivot(summary: { category: string; status: string; n: number }[]) {
   const m = new Map<string, Record<string, unknown>>();
   for (const r of summary ?? []) m.set(r.category, { ...(m.get(r.category) ?? { category: r.category }), [r.status]: Number(r.n) });
   return [...m.values()];
+}
+
+// Price history (GET /api/admin/analytics/fare-history): the lowest fare per adult seen each day for one
+// route + travel date, from customers' searches and the fare-alert re-check. Pick a route seen in the period.
+function FareHistory({ query }: { query: string }) {
+  const [routes, setRoutes] = useState<any[] | null>(null);
+  const [pick, setPick] = useState<{ origin: string; destination: string; travelDate: string; currency: string } | null>(null);
+  const [hist, setHist] = useState<any | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    setRoutes(null); setPick(null); setHist(null);
+    adminApi<{ rows: any[] }>(`/api/admin/analytics/fare-history/routes?${query}`).then((d) => setRoutes(d.rows ?? [])).catch((e) => setErr(e.message));
+  }, [query]);
+  const histQuery = pick ? new URLSearchParams({ origin: pick.origin, destination: pick.destination, date: pick.travelDate, currency: pick.currency }) : null;
+  useEffect(() => {
+    if (!histQuery) return;
+    setHist(null); setErr("");
+    adminApi(`/api/admin/analytics/fare-history?${query}&${histQuery}`).then(setHist).catch((e) => setErr(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pick, query]);
+  async function csv() {
+    if (!histQuery) return;
+    try {
+      const res = await fetch(`${API}/api/admin/analytics/fare-history?${query}&${histQuery}&format=csv`, { headers: apiHeaders() });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? `HTTP ${res.status}`); }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "fare-history.csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) { setErr(e instanceof Error ? e.message : "Export failed"); }
+  }
+  const change = (v: number | null, cur: string) => (v == null || v === 0 ? "—" : (
+    <span style={{ color: v < 0 ? "#4ade80" : "#f87171", fontWeight: 700 }}>{v < 0 ? "▼ " : "▲ "}{money(Math.abs(v), cur)}</span>
+  ));
+  return (
+    <Section title="Price history" onCsv={pick ? csv : undefined}
+      note="Lowest one-way fare per adult seen each day (India time) for a route and travel date, from customers' searches and the 4-hourly fare-alert re-check. No extra supplier searches are made for it. Kept until 30 days after the travel date.">
+      {err && <p style={{ color: "#fca5a5", fontSize: 13 }}>{err}</p>}
+      {!routes ? <p style={ui.muted}>Loading…</p> : !routes.length ? <p style={ui.muted}>No fares recorded in this period yet.</p> : (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          {routes.map((r) => {
+            const on = pick && pick.origin === r.origin && pick.destination === r.destination && pick.travelDate === r.travelDate && pick.currency === r.currency;
+            return (
+              <button key={`${r.origin}${r.destination}${r.travelDate}${r.currency}`} type="button" onClick={() => setPick(r)}
+                style={{ ...ui.ghost, ...(on ? { borderColor: "#60a5fa", color: "#bfdbfe" } : {}) }}>
+                {r.origin} → {r.destination} · {r.travelDate} · {num(r.days)} day{Number(r.days) === 1 ? "" : "s"}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {pick && !hist && !err && <p style={ui.muted}>Loading…</p>}
+      {hist && (
+        <>
+          <p style={{ ...ui.muted, marginBottom: 8 }}>
+            {hist.first && hist.latest ? <>First seen {money(hist.first.price, pick!.currency)} on {hist.first.day} · now {money(hist.latest.price, pick!.currency)} on {hist.latest.day} · lowest {money(hist.lowest, pick!.currency)} · highest {money(hist.highest, pick!.currency)}</> : "No fares recorded for this date."}
+          </p>
+          <Table rows={hist.days} cols={[
+            ["Date seen", (r) => r.day], ["Lowest fare", (r) => money(r.price, pick!.currency)], ["Change", (r) => change(r.change, pick!.currency)],
+            ["Latest that day", (r) => money(r.last, pick!.currency)], ["Searches", (r) => num(r.samples)],
+          ]} />
+        </>
+      )}
+    </Section>
+  );
 }
 
 function Section({ title, children, onCsv, note, extra }: { title: string; children: React.ReactNode; onCsv?: () => void; note?: string; extra?: React.ReactNode }) {
