@@ -46,6 +46,7 @@ import { runWhatsAppReminders } from "./lib/whatsapp-automation.js";
 import { createDb } from "@zamrabooking/db";
 import { analyticsRoutes, trackBooking, trackSearch } from "./routes/analytics.js";
 import { purgeAnalytics } from "./lib/search-analytics.js";
+import { purgeFareHistory } from "./lib/fare-history.js";
 
 // wrangler.toml [triggers] crons.
 const SHEET_SYNC_CRON = "41 * * * *";
@@ -182,6 +183,8 @@ export default {
     }
     // Search analytics older than 13 months (only the two analytics tables).
     ctx.waitUntil(purgeAnalytics(createDb(env.DB)).then((r) => console.info("[search-analytics] purged", JSON.stringify(r))).catch((err) => console.error("[search-analytics] purge", err)));
+    // Fare history rows 30 days after their travel date (only the fare_history table).
+    ctx.waitUntil(purgeFareHistory(createDb(env.DB)).then((r) => console.info("[fare-history] purged", JSON.stringify(r))).catch((err) => console.error("[fare-history] purge", err)));
     ctx.waitUntil(sweepFareAlerts(env).then((r) => console.info("[fare-alert-sweep]", r)).catch((err) => console.error("[fare-alert-sweep]", err)));
     // Automatic exchange rates (INR ↔ GCC currencies, USD) for prices and AED payments.
     ctx.waitUntil(refreshAutoRates(env).then((r) => console.info("[fx] auto rates", r.ok ? r.rates.source : r.error)).catch((err) => console.error("[fx]", err)));

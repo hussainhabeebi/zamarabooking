@@ -10,6 +10,7 @@ import type { Env } from "../types.js";
 import { resolveFlightSuppliers } from "../routes/search.js";
 import { applyMarkup } from "./markup.js";
 import { recordFareObservation, sendFareAlerts } from "./fare-insights.js";
+import { recordFareHistory } from "./fare-history.js";
 
 const SWEEP_LIMIT = 15;
 const CURSOR_KEY = "falert_sweep_cursor";
@@ -48,6 +49,8 @@ export async function sweepFareAlerts(env: Env) {
       // Alerts are per adult: priced for 1 passenger, one way.
       const priced = result.fares.map((f) => ({ ...f, displayPrice: applyMarkup(f, setup.rules, { pax: { adults: 1 } }) }));
       checked++;
+      await recordFareHistory(db, tenantId, { ...params, fareType: "REGULAR" }, priced)
+        .catch((err) => console.error(`[fare-alert-sweep] ${name} fare history failed`, err));
       const due = await recordFareObservation(kv, tenantId, { ...params, fareType: "REGULAR" }, priced);
       if (due.length) await sendFareAlerts(env, db, due);
     } catch (err) {

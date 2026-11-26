@@ -16,6 +16,8 @@
 // GET /api/admin/analytics/abandoned-checkouts   ?page  ?format=csv
 // GET /api/admin/analytics/revenue               ?interval  ?format=csv&list=period|sector
 // GET /api/admin/analytics/fare-alerts           ?origin&destination  ?format=csv
+// GET /api/admin/analytics/fare-history          ?origin&destination&date&currency  ?format=csv   (one route + travel date)
+// GET /api/admin/analytics/fare-history/routes   routes + travel dates with history seen in the period
 // GET /api/admin/analytics/notifications         ?channel=whatsapp|email&status&category&page  ?format=csv
 // GET /api/admin/analytics/referrals             ?format=csv&list=referrers|referrals
 // Common filters: from, to (YYYY-MM-DD, India time, ≤ 366 days), device, country, audience=guest|customer.
@@ -27,6 +29,7 @@ import { auditLogs, emailLogs, whatsappLogs } from "@zamrabooking/db/schema";
 import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import type { FareAlert } from "../../lib/fare-insights.js";
 import { REFERRAL_REWARD, referralReport } from "../../lib/referral.js";
+import { fareHistoryRoutes, readFareHistory } from "../../lib/fare-history.js";
 import type { Env, Variables } from "../../types.js";
 import { loadAdminUser } from "../../lib/admin-access.js";
 import { getAnalyticsSettings, istDay, saveAnalyticsSettings } from "../../lib/search-analytics.js";
@@ -203,6 +206,31 @@ analyticsAdminRoutes.get("/revenue", async (c) => {
 const maskEmail = (e: string | null) => (e ? e.replace(/^(.)[^@]*(@.*)$/, "$1•••$2") : null);
 const maskPhone = (p: string | null) => (p ? `•••${p.replace(/\D/g, "").slice(-4)}` : null);
 const istOf = (t: number | string | Date) => istDay(new Date(t));
+
+// Fare history (lib/fare-history.ts): lowest fare per adult seen each day for one route + travel date.
+const historyQuery = z.object({
+  origin: z.string().regex(/^[A-Za-z]{3}$/), destination: z.string().regex(/^[A-Za-z]{3}$/),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), currency: z.enum(["INR", "AED", "USD"]).default("INR"),
+});
+
+analyticsAdminRoutes.get("/fare-history/routes", async (c) => {
+  const f = filters(c);
+  return c.json({ filters: f, rows: await fareHistoryRoutes(c.get("db"), f.tenantId, f.from) });
+});
+
+analyticsAdminRoutes.get("/fare-history", async (c) => {
+  const f = filters(c);
+  const q = historyQuery.safeParse({ origin: c.req.query("origin"), destination: c.req.query("destination"), date: c.req.query("date"), currency: c.req.query("currency") ?? undefined });
+  if (!q.success) throw new HTTPException(400, { message: "Give origin, destination (3 letters) and date (YYYY-MM-DD)" });
+  const h = await readFareHistory(c.get("db"), f.tenantId, { origin: q.data.origin, destination: q.data.destination, travelDate: q.data.date, currency: q.data.currency });
+  if (wantsCsv(c)) {
+    return csv(c, `fare-history-${q.data.origin.toUpperCase()}-${q.data.destination.toUpperCase()}-${q.data.date}`, f, [
+      { key: "day", label: "Date seen" }, { key: "price", label: "Lowest fare" }, { key: "last", label: "Latest fare that day" },
+      { key: "change", label: "Change vs day before" }, { key: "samples", label: "Searches" },
+    ], h.days as unknown as Record<string, unknown>[], false);
+  }
+  return c.json({ ...q.data, ...h });
+});
 
 analyticsAdminRoutes.get("/fare-alerts", async (c) => {
   const f = filters(c);
