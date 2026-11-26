@@ -21,6 +21,8 @@ import {
   getAnalyticsSettings, isUuid, itineraryOf, linkSearchToBooking, markFareSelected, recordSearchEvent, recordSiteVisit,
   searchEventFor, summarizeResponse, trackingContext, type ClientTracking,
 } from "../lib/search-analytics.js";
+import { recordReferralClick } from "../lib/referral.js";
+import { getAdsSettings, parseAdsAttribution, publicAdsConfig, saveAdsAttribution, type AdsAttribution } from "../lib/ads-tracking.js";
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -74,18 +76,22 @@ async function prepareSearch(c: C) {
 export async function trackBooking(c: C, next: Next) {
   if (c.req.method !== "POST") return next();
   let searchEventId: string | null = null;
+  let ads: AdsAttribution | null = null;
   try {
-    const body = await c.req.raw.clone().json().catch(() => null) as { searchEventId?: unknown } | null;
+    const body = await c.req.raw.clone().json().catch(() => null) as { searchEventId?: unknown; ads?: unknown } | null;
     if (isUuid(body?.searchEventId)) searchEventId = body!.searchEventId as string;
+    ads = parseAdsAttribution(body?.ads);   // ads cookies accepted on the website (lib/ads-tracking.ts)
   } catch { /* never blocks the booking */ }
   await next();
-  if (!searchEventId || !c.res.ok) return;
+  if ((!searchEventId && !ads) || !c.res.ok) return;
   try {
     const copy = c.res.clone();
     const se = searchEventId;
     background(c, "link booking", async () => {
       const d = await copy.json().catch(() => null) as { bookingId?: unknown } | null;
-      if (typeof d?.bookingId === "string") await linkSearchToBooking(c.get("db"), c.get("tenantId"), se, d.bookingId);
+      if (typeof d?.bookingId !== "string") return;
+      if (se) await linkSearchToBooking(c.get("db"), c.get("tenantId"), se, d.bookingId);
+      if (ads) await saveAdsAttribution(c.env, c.get("tenantId"), d.bookingId, ads);
     });
   } catch (err) {
     console.error("[search-analytics] after booking", err);
@@ -93,6 +99,32 @@ export async function trackBooking(c: C, next: Next) {
 }
 
 export const analyticsRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+// Public: the tag / pixel IDs the website loads after cookie consent (never the CAPI token).
+analyticsRoutes.get("/ads-config", async (c) => {
+  const s = await getAdsSettings(c.env, c.get("tenantId"));
+  return c.json(publicAdsConfig(s), 200, { "Cache-Control": "public, max-age=300" });
+});
+
+// Public: a visitor opened a referral link (/?ref=CODE). The website sends it once per browser and
+// code; one per IP, code and day is counted.
+analyticsRoutes.post("/referral-click", async (c) => {
+  const body = await c.req.json().catch(() => null) as { code?: unknown } | null;
+  const code = typeof body?.code === "string" ? body.code.trim().toUpperCase().slice(0, 20) : "";
+  if (!/^[A-Z0-9]{4,20}$/.test(code)) return c.json({ ok: false }, 400);
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  const day = new Date().toISOString().slice(0, 10);
+  const seenKey = `ref_click:${c.get("tenantId")}:${code}:${day}:${await shortHash(ip)}`;
+  if (await c.env.SESSIONS_KV.get(seenKey).catch(() => null)) return c.json({ ok: true });
+  const counted = await recordReferralClick(c.env, c.get("tenantId"), code).catch(() => false);
+  if (counted) await c.env.SESSIONS_KV.put(seenKey, "1", { expirationTtl: 2 * 86_400 }).catch(() => {});
+  return c.json({ ok: counted });
+});
+
+async function shortHash(s: string) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`ref-click:${s}`)));
+  return [...d.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 analyticsRoutes.post("/visit", async (c) => {
   try {

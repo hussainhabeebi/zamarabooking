@@ -42,6 +42,7 @@ import { customerAccountRoutes, customerSupportRoutes, createGuestSupportRequest
 import { syncAllManualFareSheets } from "./lib/flight-sources.js";
 import { releaseGroupSeats } from "./lib/group-fares.js";
 import { runAkbarAutoChecks } from "./lib/akbar-auto-check.js";
+import { runWhatsAppReminders } from "./lib/whatsapp-automation.js";
 import { createDb } from "@zamrabooking/db";
 import { analyticsRoutes, trackBooking, trackSearch } from "./routes/analytics.js";
 import { purgeAnalytics } from "./lib/search-analytics.js";
@@ -169,6 +170,10 @@ export default {
       ctx.waitUntil(releaseGroupSeats(createDb(env.DB))
         .then((r) => console.info("[group-fares] seats released", JSON.stringify(r)))
         .catch((err) => console.error("[group-fares] seat release", err)));
+      // WhatsApp trip reminders (departure tomorrow) and unfinished-booking reminders (opted-in only).
+      ctx.waitUntil(runWhatsAppReminders(env, createDb(env.DB))
+        .then((r) => console.info("[whatsapp-reminders]", JSON.stringify(r)))
+        .catch((err) => console.error("[whatsapp-reminders]", err)));
       // Akbar bookings paid on Akbar but still without a PNR or ticket numbers: read-only status check.
       ctx.waitUntil(runAkbarAutoChecks(env, createDb(env.DB))
         .then((r) => console.info("[akbar-auto-check]", JSON.stringify(r)))

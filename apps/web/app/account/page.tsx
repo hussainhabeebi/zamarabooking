@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiCall, readCustomerToken, signOut } from "../lib/customer-api";
+import ReferralCard from "./ReferralCard";
 
 interface Account { name: string | null; email: string | null; phone: string | null; whatsappOptIn: boolean; hasPassword: boolean; socialProvider: string | null }
 interface SavedPax { id: string; firstName: string; lastName: string; dob: string | null; nationality: string | null; passportNumber: string | null }
@@ -95,6 +96,8 @@ export default function AccountPage() {
           <button type="submit" disabled={busy} style={{ ...btn, alignSelf: "flex-start", border: 0, cursor: "pointer" }}>Save profile</button>
         </form>
       </section>
+
+      <ReferralCard />
 
       <section style={{ ...card, marginTop: 12 }}>
         <h2 style={h2}>{account.hasPassword ? "Change password" : "Set a password"}</h2>

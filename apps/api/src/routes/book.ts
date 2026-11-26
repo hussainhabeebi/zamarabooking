@@ -66,6 +66,9 @@ const directBookSchema = z.object({
   passengers:    z.array(passengerSchema).min(1).max(18),
   contactEmail:  z.string().email(),
   contactPhone:  z.string().min(7),
+  // The customer ticked "WhatsApp updates & reminders": stored as bookings.whatsapp_phone
+  // (lib/whatsapp-automation.ts sends unfinished-booking reminders only to these).
+  whatsappOptIn: z.boolean().optional(),
   // Fare data for the DB record (sourced from the search result displayed to the user)
   origin:        z.string().length(3),
   destination:   z.string().length(3),
@@ -527,6 +530,7 @@ bookDirectRoutes.post("/", zValidator("json", directBookSchema, (result, c) => {
         ...(hold ? { heldUntil: hold.until, ...(hold.pnr ? { pnr: hold.pnr } : {}) } : {}),
         contactEmail:       body.contactEmail,
         contactPhone:       body.contactPhone,
+        ...(body.whatsappOptIn ? { whatsappPhone: body.contactPhone } : {}),
       }).returning();
       (c as any).set("exchangeBookingId", pendingBooking?.id);
 
@@ -683,6 +687,7 @@ bookDirectRoutes.post("/", zValidator("json", directBookSchema, (result, c) => {
     pnr:                result.pnr ?? null,
     contactEmail:       body.contactEmail,
     contactPhone:       body.contactPhone,
+    ...(body.whatsappOptIn ? { whatsappPhone: body.contactPhone } : {}),
   }).returning();
   (c as any).set("exchangeBookingId", booking?.id);
 
@@ -941,6 +946,7 @@ async function bookOfflineFare(
       supplier,
       contactEmail: body.contactEmail,
       contactPhone: body.contactPhone,
+      ...(body.whatsappOptIn ? { whatsappPhone: body.contactPhone } : {}),
     }).returning();
     (c as any).set("exchangeBookingId", booking?.id);
     await db.insert(bookingPassengers).values(body.passengers.map((p) => ({

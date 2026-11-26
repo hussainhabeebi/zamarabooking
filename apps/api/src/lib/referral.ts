@@ -5,7 +5,12 @@
 //
 //   ref_code:<tenant>:<CODE>      → referrer userId
 //   ref_by:<tenant>:<userId>      → { referrerId, code, appliedAt, rewardedAt? }
-//   ref_stats:<tenant>:<userId>   → { joined, rewarded, earned }
+//   ref_stats:<tenant>:<userId>   → { joined, rewarded, earned, clicks, booked }
+//
+// Referral link: https://zamrabooking.com/?ref=<CODE>. The website remembers the code
+// (components/ReferralCapture.tsx), counts one click per browser, and applies the code
+// once the visitor signs in or creates an account. Admin → Reports → Referrals reads
+// ref_stats / ref_by (lib/referral.ts → referralReport).
 
 import type { Db } from "@zamrabooking/db";
 import { bookings, users } from "@zamrabooking/db/schema";
@@ -18,8 +23,9 @@ export const REFERRAL_WINDOW_DAYS = 30;    // a new account can apply a code wit
 export const REFERRAL_MAX_REWARDS = 25;    // per referrer
 
 type KV = Env["SESSIONS_KV"];
-interface ReferredBy { referrerId: string; code: string; appliedAt: string; rewardedAt?: string }
-interface Stats { joined: number; rewarded: number; earned: number }
+interface ReferredBy { referrerId: string; code: string; appliedAt: string; rewardedAt?: string; bookingId?: string }
+interface Stats { joined: number; rewarded: number; earned: number; clicks?: number; booked?: number }
+const EMPTY_STATS: Stats = { joined: 0, rewarded: 0, earned: 0, clicks: 0, booked: 0 };
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -34,9 +40,23 @@ export async function myReferral(env: Env, tenantId: string, userId: string) {
   // Publish the code → user mapping (idempotent).
   const mapKey = `ref_code:${tenantId}:${code}`;
   if ((await env.SESSIONS_KV.get(mapKey)) !== userId) await env.SESSIONS_KV.put(mapKey, userId);
-  const stats = (await env.SESSIONS_KV.get(`ref_stats:${tenantId}:${userId}`, "json").catch(() => null) as Stats | null) ?? { joined: 0, rewarded: 0, earned: 0 };
+  const stats = { ...EMPTY_STATS, ...((await env.SESSIONS_KV.get(`ref_stats:${tenantId}:${userId}`, "json").catch(() => null) as Stats | null) ?? {}) };
   const referredBy = await env.SESSIONS_KV.get(`ref_by:${tenantId}:${userId}`, "json").catch(() => null) as ReferredBy | null;
-  return { code, reward: REFERRAL_REWARD, stats, referredBy: referredBy ? { code: referredBy.code, rewarded: Boolean(referredBy.rewardedAt) } : null };
+  return {
+    code, reward: REFERRAL_REWARD, stats, link: referralLink(code),
+    referredBy: referredBy ? { code: referredBy.code, rewarded: Boolean(referredBy.rewardedAt) } : null,
+  };
+}
+
+export const referralLink = (code: string) => `https://zamrabooking.com/?ref=${encodeURIComponent(code)}`;
+
+// One click on a referral link (the website sends it once per browser and code).
+export async function recordReferralClick(env: Env, tenantId: string, rawCode: string) {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const referrerId = code ? await env.SESSIONS_KV.get(`ref_code:${tenantId}:${code}`) : null;
+  if (!referrerId) return false;
+  await bumpStats(env.SESSIONS_KV, tenantId, referrerId, { clicks: 1 });
+  return true;
 }
 
 export class ReferralError extends Error {
@@ -69,8 +89,11 @@ export async function applyReferral(env: Env, db: Db, tenantId: string, userId: 
 
 async function bumpStats(kv: KV, tenantId: string, userId: string, d: Partial<Stats>) {
   const key = `ref_stats:${tenantId}:${userId}`;
-  const s = (await kv.get(key, "json").catch(() => null) as Stats | null) ?? { joined: 0, rewarded: 0, earned: 0 };
-  await kv.put(key, JSON.stringify({ joined: s.joined + (d.joined ?? 0), rewarded: s.rewarded + (d.rewarded ?? 0), earned: s.earned + (d.earned ?? 0) }));
+  const s = { ...EMPTY_STATS, ...((await kv.get(key, "json").catch(() => null) as Stats | null) ?? {}) };
+  await kv.put(key, JSON.stringify({
+    joined: s.joined + (d.joined ?? 0), rewarded: s.rewarded + (d.rewarded ?? 0), earned: s.earned + (d.earned ?? 0),
+    clicks: (s.clicks ?? 0) + (d.clicks ?? 0), booked: (s.booked ?? 0) + (d.booked ?? 0),
+  }));
 }
 
 // Called once a booking is confirmed. Pays both sides the first time only.
@@ -81,7 +104,8 @@ export async function rewardReferral(env: Env, db: Db, booking: { id: string; te
   const rec = await kv.get(key, "json").catch(() => null) as ReferredBy | null;
   if (!rec || rec.rewardedAt) return false;
   // Claim first so a queue retry can't pay twice.
-  await kv.put(key, JSON.stringify({ ...rec, rewardedAt: new Date().toISOString() }));
+  await kv.put(key, JSON.stringify({ ...rec, rewardedAt: new Date().toISOString(), bookingId: booking.id }));
+  await bumpStats(kv, booking.tenantId, rec.referrerId, { booked: 1 });
 
   const stats = (await kv.get(`ref_stats:${booking.tenantId}:${rec.referrerId}`, "json").catch(() => null) as Stats | null);
   const referrerCapped = (stats?.rewarded ?? 0) >= REFERRAL_MAX_REWARDS;
@@ -97,4 +121,46 @@ export async function rewardReferral(env: Env, db: Db, booking: { id: string; te
     }
   }
   return true;
+}
+
+// ── Admin report ─────────────────────────────────────────────────────────────
+
+export interface ReferralRow {
+  friendId: string; referrerId: string; code: string; appliedAt: string; rewardedAt: string | null; bookingId: string | null;
+}
+
+// Every referral (friend → referrer) and per-referrer totals. KV list, so capped at `limit` friends.
+export async function referralReport(env: Env, db: Db, tenantId: string, limit = 2000) {
+  const kv: KV = env.SESSIONS_KV;
+  const rows: ReferralRow[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: `ref_by:${tenantId}:`, cursor, limit: 1000 });
+    for (const { name } of page.keys) {
+      const rec = await kv.get(name, "json").catch(() => null) as ReferredBy | null;
+      if (rec) rows.push({ friendId: name.slice(`ref_by:${tenantId}:`.length), referrerId: rec.referrerId, code: rec.code, appliedAt: rec.appliedAt, rewardedAt: rec.rewardedAt ?? null, bookingId: rec.bookingId ?? null });
+      if (rows.length >= limit) break;
+    }
+    cursor = page.list_complete || rows.length >= limit ? undefined : page.cursor;
+  } while (cursor);
+
+  const referrers = new Map<string, Stats & { code: string }>();
+  let statsCursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: `ref_stats:${tenantId}:`, cursor: statsCursor, limit: 1000 });
+    for (const { name } of page.keys) {
+      const id = name.slice(`ref_stats:${tenantId}:`.length);
+      const st = { ...EMPTY_STATS, ...((await kv.get(name, "json").catch(() => null) as Stats | null) ?? {}) };
+      referrers.set(id, { ...st, code: await referralCode(env.JWT_SECRET, tenantId, id) });
+    }
+    statsCursor = page.list_complete ? undefined : page.cursor;
+  } while (statsCursor);
+
+  const ids = [...new Set([...referrers.keys(), ...rows.map((r) => r.friendId)])];
+  const people = new Map<string, { name: string | null; email: string | null }>();
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, ids.slice(i, i + 90)));
+    for (const u of part) people.set(u.id, { name: u.name, email: u.email });
+  }
+  return { rows, referrers, people };
 }

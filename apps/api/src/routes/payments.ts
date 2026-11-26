@@ -366,7 +366,7 @@ paymentRoutes.get("/:bookingId", async (c) => {
   }
 
   const [booking] = await db
-    .select({ id: bookings.id, status: bookings.status, pnr: bookings.pnr, userId: bookings.userId })
+    .select({ id: bookings.id, status: bookings.status, pnr: bookings.pnr, userId: bookings.userId, origin: bookings.origin, destination: bookings.destination, departureDate: bookings.departureDate })
     .from(bookings)
     .where(and(eq(bookings.id, bookingId), eq(bookings.tenantId, tenantId)))
     .limit(1);
@@ -409,6 +409,11 @@ paymentRoutes.get("/:bookingId", async (c) => {
   // Booking progress lets the payment-result page show "ticketed + PNR" once ready.
   return c.json({
     bookingId, payment: payment ?? null, tripToken,
-    booking: { status: booking.status, pnr: booking.pnr, hasAccount: Boolean(booking.userId) },
+    booking: {
+      status: booking.status, pnr: booking.pnr, hasAccount: Boolean(booking.userId),
+      // Route for the website's purchase event (lib/tracking.ts; sent only with cookie consent).
+      origin: booking.origin, destination: booking.destination,
+      departureDate: booking.departureDate ? new Date(booking.departureDate).toISOString().slice(0, 10) : null,
+    },
   });
 });

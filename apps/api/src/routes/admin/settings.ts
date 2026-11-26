@@ -1,7 +1,7 @@
 // GET  /api/admin/settings/payments   — get payment gateway config
 // PUT  /api/admin/settings/payments   — save payment gateway config (Razorpay + NoMod)
-// GET  /api/admin/settings/whatsapp   — get Leadvyne / WhatsApp config
-// PUT  /api/admin/settings/whatsapp   — save Leadvyne config
+// GET  /api/admin/settings/whatsapp   — get WhatsApp config (Leadvyne or Meta Cloud API; token masked)
+// PUT  /api/admin/settings/whatsapp   — save WhatsApp config
 // GET  /api/admin/settings/eticket    — get e-ticket delivery config
 // PUT  /api/admin/settings/eticket    — save e-ticket delivery config
 // GET  /api/admin/settings/fx         — exchange rates: automatic, manual, effective
@@ -22,6 +22,8 @@ import { DEFAULT_EMAIL_SETTINGS, emailLayout, getEmailSettings, resendKey, saveE
 import { emailLogs } from "@zamrabooking/db/schema";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { FOREIGN_CURRENCIES, getFx, getFxSettings, readAutoRates, refreshAutoRates, saveFxSettings, type FxSettings } from "../../lib/fx.js";
+import { DEFAULT_TEMPLATES } from "../../lib/whatsapp-cloud.js";
+import { getAdsSettings, saveAdsSettings } from "../../lib/ads-tracking.js";
 
 export const settingsAdminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -218,18 +220,37 @@ const whatsappSchema = z.object({
   eticketTemplate:    z.string().default("zamra_eticket_v1"),
   bookingConfirmTemplate: z.string().default("zamra_booking_confirm_v1"),
   webhookSecret: z.string().optional(),
+  // Meta WhatsApp Cloud API (provider WABA_DIRECT). A blank access token keeps the saved one.
+  cloud: z.object({
+    accessToken:       z.string().trim().optional(),
+    phoneNumberId:     z.string().trim().regex(/^\d*$/, "Phone number ID is a number from Meta → WhatsApp → API setup").optional(),
+    businessAccountId: z.string().trim().optional(),
+    apiVersion:        z.string().trim().regex(/^(v\d+\.\d+)?$/, "API version looks like v21.0").optional(),
+  }).optional(),
+  templates: z.record(z.enum(["fare_drop", "booking_confirmation", "otp", "payment_received", "ticket_issued", "trip_reminder", "booking_reminder"]), z.object({
+    name:     z.string().trim().max(512),
+    language: z.string().trim().max(15),
+  })).optional(),
 });
 
 settingsAdminRoutes.get("/whatsapp", async (c) => {
   const tenantId = c.get("tenantId");
-  const saved    = await getSettings(c.env, tenantId, "whatsapp");
-  return c.json(saved ?? {
+  const saved    = await getSettings<any>(c.env, tenantId, "whatsapp");
+  const base = saved ?? {
     enabled:  false,
     provider: "LEADVYNE",
     leadvyne: {},
     defaultCountryCode: "91",
     eticketTemplate:    "zamra_eticket_v1",
     bookingConfirmTemplate: "zamra_booking_confirm_v1",
+  };
+  // The Cloud API access token is never sent back to the browser.
+  const { accessToken, ...cloud } = base.cloud ?? {};
+  return c.json({
+    ...base,
+    cloud: { ...cloud, accessToken: "", accessTokenSet: Boolean(accessToken) },
+    templates: { ...DEFAULT_TEMPLATES, ...(base.templates ?? {}) },
+    platformCloud: Boolean(c.env.WHATSAPP_CLOUD_ACCESS_TOKEN && c.env.WHATSAPP_PHONE_NUMBER_ID),
   });
 });
 
@@ -248,9 +269,44 @@ settingsAdminRoutes.put("/whatsapp", zValidator("json", whatsappSchema), async (
       instanceId: body.leadvyne.instanceId || existing?.leadvyne?.instanceId,
       baseUrl:    body.leadvyne.baseUrl    || existing?.leadvyne?.baseUrl,
     } : existing?.leadvyne,
+    cloud: body.cloud ? {
+      ...existing?.cloud,
+      ...body.cloud,
+      accessToken: body.cloud.accessToken || existing?.cloud?.accessToken,
+    } : existing?.cloud,
   };
 
   await saveSettings(c.env, tenantId, "whatsapp", merged);
+  return c.json({ ok: true });
+});
+
+// ── Ads & tracking (GTM / GA4, Google Ads, Meta Pixel + Conversions API) ─────────
+
+const adsSchema = z.object({
+  enabled:                z.boolean(),
+  gtmId:                  z.string().trim().toUpperCase().regex(/^(GTM-[A-Z0-9]{4,12})?$/, "GTM container ID looks like GTM-XXXXXXX").optional(),
+  ga4Id:                  z.string().trim().toUpperCase().regex(/^(G-[A-Z0-9]{4,15})?$/, "GA4 measurement ID looks like G-XXXXXXXXXX").optional(),
+  googleAdsId:            z.string().trim().toUpperCase().regex(/^(AW-\d{6,15})?$/, "Google Ads ID looks like AW-123456789").optional(),
+  googleAdsPurchaseLabel: z.string().trim().max(60).optional(),
+  googleAdsLeadLabel:     z.string().trim().max(60).optional(),
+  metaPixelId:            z.string().trim().regex(/^(\d{8,20})?$/, "Meta Pixel ID is a number").optional(),
+  metaCapiToken:          z.string().trim().max(500).optional(),   // blank keeps the saved token
+  metaTestEventCode:      z.string().trim().max(40).optional(),
+});
+
+settingsAdminRoutes.get("/ads", async (c) => {
+  const s = await getAdsSettings(c.env, c.get("tenantId"));
+  const { metaCapiToken, ...rest } = s;
+  return c.json({ ...rest, metaCapiToken: "", metaCapiTokenSet: Boolean(metaCapiToken) });
+});
+
+settingsAdminRoutes.put("/ads", zValidator("json", adsSchema, (result, c) => {
+  if (!result.success) return c.json({ error: result.error.issues[0]?.message ?? "Check the IDs" }, 400);
+}), async (c) => {
+  const tenantId = c.get("tenantId");
+  const body = c.req.valid("json");
+  const existing = await getAdsSettings(c.env, tenantId);
+  await saveAdsSettings(c.env, tenantId, { ...existing, ...body, metaCapiToken: body.metaCapiToken || existing.metaCapiToken });
   return c.json({ ok: true });
 });
 

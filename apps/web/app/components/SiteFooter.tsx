@@ -1,5 +1,6 @@
 import { BUSINESS } from "../lib/business";
 import { LEGAL_LINKS } from "./LegalPage";
+import { CookieSettingsLink } from "./TrackEvent";
 import { HOTELS_ENABLED } from "../lib/features";
 
 const PORTAL_URL = (process.env.NEXT_PUBLIC_PORTAL_URL ?? "https://portal.zamrabooking.com").replace(/\/+$/, "");
@@ -29,7 +30,7 @@ export default function SiteFooter() {
           <section className="footer-column" aria-labelledby="footer-contact-title"><h2 id="footer-contact-title">Contact us</h2><address className="footer-contact"><a href={BUSINESS.phoneHref}>{BUSINESS.phone}</a><a href={`mailto:${BUSINESS.email}`}>{BUSINESS.email}</a><span>{BUSINESS.legalName}</span>{BUSINESS.address.length > 0 && <span>{BUSINESS.address.join(", ")}</span>}</address></section>
           <section className="footer-column footer-connect" aria-labelledby="footer-connect-title"><h2 id="footer-connect-title">Stay connected</h2><p>A question about your next trip? Our team is a message away.</p><a className="footer-contact-cta" href={BUSINESS.whatsappHref}>Chat with Zamra <span aria-hidden="true">↗</span></a><a className="footer-email-link" href={`mailto:${BUSINESS.email}`}>Or send us an email <span aria-hidden="true">↗</span></a></section>
         </div>
-        <nav className="footer-legal" aria-label="Company and policies">{LEGAL_LINKS.map((link) => <a key={link.href} href={link.href}>{link.label}</a>)}</nav>
+        <nav className="footer-legal" aria-label="Company and policies">{LEGAL_LINKS.map((link) => <a key={link.href} href={link.href}>{link.label}</a>)}<CookieSettingsLink /></nav>
         <div className="footer-bottom"><span>© {new Date().getFullYear()} {BUSINESS.legalName}. All rights reserved.</span><span className="footer-bottom-note">Fares are subject to availability until ticketed.</span><span className="footer-credits"><span>Built by team <a href="https://aiingo.com" target="_blank" rel="noopener">aiingo.com</a></span><span aria-hidden="true">·</span><span>Powered by <a href="https://leadvyne.com" target="_blank" rel="noopener">leadvyne.com</a></span></span></div>
       </div>
     </footer>

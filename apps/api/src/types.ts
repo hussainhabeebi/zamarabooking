@@ -61,6 +61,19 @@ export interface Env {
   PLATFORM_ADMIN_EMAIL?:    string;
   PLATFORM_ADMIN_PASSWORD?: string;
 
+  // WhatsApp Business Cloud API (Meta) — direct notifications (lib/whatsapp-cloud.ts).
+  // Platform-wide fallback; a tenant can set its own number in Admin → Settings → WhatsApp.
+  WHATSAPP_CLOUD_ACCESS_TOKEN?: string;   // system-user access token with whatsapp_business_messaging
+  WHATSAPP_PHONE_NUMBER_ID?:    string;   // the business phone number's ID (not the number itself)
+  WHATSAPP_API_VERSION?:        string;   // Graph API version, default v21.0
+  WHATSAPP_APP_SECRET?:         string;   // Meta app secret: verifies /webhooks/whatsapp signatures
+  WHATSAPP_VERIFY_TOKEN?:       string;   // any random string, entered in Meta's webhook setup
+
+  // Web Push (browser / mobile push for fare alerts, lib/web-push.ts, docs/web-push.md)
+  VAPID_PUBLIC_KEY?:  string;   // base64url, 65-byte P-256 public key (also shown to browsers)
+  VAPID_PRIVATE_KEY?: string;   // base64url, 32-byte private key
+  VAPID_SUBJECT?:     string;   // contact, e.g. mailto:support@zamrabooking.com
+
   // Leadvyne WhatsApp gateway
   LEADVYNE_API_KEY:       string;
   LEADVYNE_API_SECRET:    string;

@@ -11,6 +11,7 @@
 import type { Env } from "../types.js";
 import type { Db } from "@zamrabooking/db";
 import { API_URL, WEB_URL, emailShell, escapeHtml, money, notifyCustomer } from "./customer-notify.js";
+import { sendPush, type PushSubscriptionJSON } from "./web-push.js";
 
 type KV = Env["FARE_CACHE_KV"];
 
@@ -19,7 +20,9 @@ export interface FareAlert {
   id: string; tenantId: string;
   origin: string; destination: string; date: string; currency: string;
   targetPrice: number;
+  seenPrice?: number | null;      // cheapest fare per adult when the alert was created ("old price")
   email: string | null; phone: string | null;
+  push?: PushSubscriptionJSON | null;   // this browser / phone gets a push notification (lib/web-push.ts)
   createdAt: number;
   lastPrice: number | null;       // last price we told the customer about
   notifications: number;
@@ -135,6 +138,46 @@ export function alertSearchUrl(a: Pick<FareAlert, "origin" | "destination" | "da
   })}`;
 }
 
+// Malayalam city names for the WhatsApp price-drop message; other airports keep their code.
+const ML_CITY: Record<string, string> = {
+  CCJ: "കാലിക്കറ്റ്", COK: "കൊച്ചി", TRV: "തിരുവനന്തപുരം", CNN: "കണ്ണൂർ",
+  BLR: "ബെംഗളൂരു", MAA: "ചെന്നൈ", BOM: "മുംബൈ", DEL: "ഡൽഹി", HYD: "ഹൈദരാബാദ്",
+  DXB: "ദുബായ്", DWC: "ദുബായ്", AUH: "അബുദാബി", SHJ: "ഷാർജ", RKT: "റാസൽഖൈമ",
+  JED: "ജിദ്ദ", RUH: "റിയാദ്", DMM: "ദമ്മാം", MED: "മദീന", DOH: "ദോഹ",
+  MCT: "മസ്കറ്റ്", BAH: "ബഹ്റൈൻ", KWI: "കുവൈറ്റ്", SLL: "സലാല",
+};
+export const mlRoute = (origin: string, destination: string) => `${ML_CITY[origin] || origin}–${ML_CITY[destination] || destination}`;
+
+// The price the customer is "saving" against: the last price we told them about,
+// else the fare they saw when they set the alert, else their target.
+export function fareDropPrices(alert: FareAlert, price: number) {
+  const oldPrice = alert.lastPrice ?? alert.seenPrice ?? alert.targetPrice;
+  return { oldPrice, newPrice: price, saving: Math.max(0, oldPrice - price) };
+}
+
+// WhatsApp text (also the fallback when the Meta template is not approved yet).
+export function fareDropWhatsApp(alert: FareAlert, price: number, links: { book: string; stop: string }) {
+  const { oldPrice, saving } = fareDropPrices(alert, price);
+  const cur = alert.currency;
+  return [
+    "*ZamraBooking Notification*",
+    "",
+    "സന്തോഷവാർത്ത! ✈️",
+    "",
+    `നിങ്ങൾ തിരഞ്ഞെടുത്ത ${mlRoute(alert.origin, alert.destination)} (${alert.date}) വിമാന ടിക്കറ്റ് നിരക്ക് കുറഞ്ഞിരിക്കുന്നു!`,
+    "",
+    `പഴയ നിരക്ക്: ${money(oldPrice, cur)}`,
+    `നിലവിലെ നിരക്ക്: *${money(price, cur)}*`,
+    ...(saving > 0 ? [`നിങ്ങൾക്ക് ലാഭം ${money(saving, cur)}`] : []),
+    "",
+    "ഇപ്പോൾ തന്നെ ZamraBooking.com വഴി ബുക്ക് ചെയ്യൂ.",
+    `Book Now: ${links.book}`,
+    "",
+    `നിരക്ക് മാറാം — ബുക്കിംഗിന് മുമ്പ് ലൈവ് നിരക്ക് വീണ്ടും പരിശോധിക്കും.`,
+    `Stop alert: ${links.stop}`,
+  ].join("\n");
+}
+
 // Sends the price-drop message and records it on the alert.
 export async function sendFareAlerts(env: Env, db: Db, due: { alert: FareAlert; price: number }[]) {
   for (const { alert, price } of due) {
@@ -143,6 +186,7 @@ export async function sendFareAlerts(env: Env, db: Db, due: { alert: FareAlert; 
     const book = alertSearchUrl(alert);
     const stop = `${API_URL}/api/fares/alerts/${alert.id}/stop`;
     const left = MAX_NOTIFICATIONS - alert.notifications - 1;
+    const { oldPrice, saving } = fareDropPrices(alert, price);
     // Mark first so a slow message can't be sent twice by parallel searches.
     const updated: FareAlert = { ...alert, lastPrice: price, notifications: alert.notifications + 1 };
     if (left <= 0) await deleteAlert(env.FARE_CACHE_KV, alert);
@@ -150,10 +194,27 @@ export async function sendFareAlerts(env: Env, db: Db, due: { alert: FareAlert; 
     await notifyCustomer(env, db, alert.tenantId, {
       email: alert.email, phone: alert.phone, category: "alert",
       subject: `Price drop: ${route} on ${when} — now ${money(price, alert.currency)}`,
-      html: emailShell("Your fare alert: the price dropped", `<p><b>${escapeHtml(route)}</b> on ${escapeHtml(when)} is now <b>${escapeHtml(money(price, alert.currency))}</b> per adult (your alert: ${escapeHtml(money(alert.targetPrice, alert.currency))}).</p>
-<p>Fares change quickly — book soon to lock it in.</p>
+      html: emailShell("Your fare alert: the price dropped", `<p><b>${escapeHtml(route)}</b> on ${escapeHtml(when)} is now <b>${escapeHtml(money(price, alert.currency))}</b> per adult (was ${escapeHtml(money(oldPrice, alert.currency))}${saving > 0 ? ` — you save ${escapeHtml(money(saving, alert.currency))}` : ""}; your alert: ${escapeHtml(money(alert.targetPrice, alert.currency))}).</p>
+<p>Fares change quickly — book soon to lock it in. We re-check the live fare and seats before you pay.</p>
 <p style="font-size:12px;color:#64748b"><a href="${stop}">Stop this alert</a></p>`, { label: "See flights", href: book }),
-      whatsapp: `✈️ *Price drop* — ${route} on ${when}\nNow ${money(price, alert.currency)} per adult (your alert: ${money(alert.targetPrice, alert.currency)}).\nBook: ${book}\nStop alert: ${stop}`,
+      whatsapp: fareDropWhatsApp(alert, price, { book, stop }),
+      // Template zamra_fare_drop_ml (docs/whatsapp-cloud-api.md): {{1}} route, {{2}} date,
+      // {{3}} old price, {{4}} new price, {{5}} saving; "Book Now" button → WEB_URL/{{1}}.
+      whatsappTemplate: {
+        key: "fare_drop",
+        bodyParams: [mlRoute(alert.origin, alert.destination), when, money(oldPrice, alert.currency), money(price, alert.currency), money(saving, alert.currency)],
+        buttonUrlParam: book.slice(WEB_URL.length + 1),
+      },
     });
+    if (alert.push) {
+      const r = await sendPush(env, alert.push, {
+        title: `Price drop ✈️ ${route}`,
+        body: `${when}: now ${money(price, alert.currency)} (was ${money(oldPrice, alert.currency)}${saving > 0 ? `, save ${money(saving, alert.currency)}` : ""}). Tap to book.`,
+        url: book, tag: `falert-${alert.id}`,
+      });
+      if (r.gone && left > 0) {
+        await env.FARE_CACHE_KV.put(`falert:${alert.tenantId}:${alert.id}`, JSON.stringify({ ...updated, push: null }), { expirationTtl: ttlUntil(alert.date) }).catch(() => {});
+      } else if (!r.ok && !r.gone) console.error(`[web-push] alert ${alert.id}: ${r.status ?? ""} ${r.error ?? ""}`);
+    }
   }
 }

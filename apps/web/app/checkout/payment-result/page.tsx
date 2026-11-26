@@ -4,8 +4,24 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { saveGuestToken } from "../../lib/customer-api";
 import { WALLET_ENABLED } from "../../lib/features";
+import { track } from "../../lib/tracking";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "https://api.zamrabooking.com";
+
+// Purchase event once per booking (event id = booking id, so Meta merges it with the server-side copy).
+function purchased(bookingId: string, d: { payment?: { amount?: string | number; currency?: string }; booking?: { origin?: string; destination?: string; departureDate?: string; totalAmount?: string | number; currency?: string } }) {
+  try {
+    const key = `zb_purchase_${bookingId}`;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+  } catch {}
+  const b = d.booking ?? {};
+  if (!b.origin || !b.destination) return;
+  track("purchase", {
+    origin: b.origin, destination: b.destination, departureDate: b.departureDate?.slice(0, 10), bookingId,
+    value: Number(d.payment?.amount ?? b.totalAmount ?? 0) || undefined, currency: d.payment?.currency ?? b.currency,
+  });
+}
 
 export default function PaymentResultPage() {
   return (
@@ -38,8 +54,9 @@ function PaymentResult() {
           headers: { "x-tenant-slug": "zamra", "X-Checkout-Token": token },
           cache: "no-store",
         });
-        const data = await res.json() as { payment?: { status?: string }; tripToken?: string; booking?: { status?: string; pnr?: string | null; hasAccount?: boolean } };
+        const data = await res.json() as { payment?: { status?: string; amount?: string | number; currency?: string }; tripToken?: string; booking?: { status?: string; pnr?: string | null; hasAccount?: boolean; origin?: string; destination?: string; departureDate?: string; totalAmount?: string | number; currency?: string } };
         if (data.booking) setBooking(data.booking);
+        if (data.payment?.status === "SUCCESS") purchased(bookingId, data);
         // Paid: continue on the itinerary confirmation page, which waits for the
         // airline booking and downloads the itinerary.
         if (data.payment?.status === "SUCCESS" && data.tripToken) {

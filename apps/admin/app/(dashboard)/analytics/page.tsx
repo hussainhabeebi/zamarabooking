@@ -7,12 +7,18 @@ import { API, apiHeaders } from "../../../lib/api";
 import { adminApi } from "../../../lib/files";
 import { money, ui } from "../../../lib/ui";
 
-type Tab = "overview" | "sectors" | "airports" | "dates" | "searches" | "abandoned" | "revenue";
+type Tab = "overview" | "sectors" | "airports" | "dates" | "searches" | "abandoned" | "revenue" | "fare-alerts" | "notifications" | "referrals";
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Overview" }, { key: "sectors", label: "Sectors" }, { key: "airports", label: "Airports" },
   { key: "dates", label: "Travel dates" }, { key: "searches", label: "Search history" },
   { key: "abandoned", label: "Abandoned checkouts" }, { key: "revenue", label: "Revenue" },
+  { key: "fare-alerts", label: "Fare alerts" }, { key: "notifications", label: "Notifications" }, { key: "referrals", label: "Referrals" },
 ];
+const NOTIFY_COLOR: Record<string, string> = { SENT: "#60a5fa", DELIVERED: "#4ade80", READ: "#22c55e", FAILED: "#f87171", SKIPPED: "#fbbf24" };
+const NOTIFY_TYPES: Record<string, string> = {
+  alert: "Fare drop", booking: "Booking", payment: "Payment", ticket: "Ticket issued", reminder: "Trip reminder", checkout: "Unfinished booking",
+  otp: "OTP", agency: "Agency", wallet: "Wallet", auth: "Account", refund: "Refund", admin: "Staff", general: "Other",
+};
 const STATUS_LABEL: Record<string, string> = {
   BOOKED: "Booked (paid)", CHECKOUT_UNPAID: "Booking not paid", IN_PROGRESS: "In progress (< 24 h)", ABANDONED: "Abandoned", NO_AVAILABILITY: "No availability",
 };
@@ -37,8 +43,12 @@ export default function AnalyticsPage() {
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
   const [page, setPage] = useState(1);
+  const [channel, setChannel] = useState<"whatsapp" | "email">("whatsapp");
+  const [nStatus, setNStatus] = useState("");
+  const [category, setCategory] = useState("");
   const [data, setData] = useState<any>(null);
   const [trendRows, setTrendRows] = useState<any[]>([]);
+  const [tops, setTops] = useState<{ departure?: any; destination?: any; date?: any; route?: any }>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [settings, setSettings] = useState<{ searchTracking: boolean; updatedAt?: string } | null>(null);
@@ -61,9 +71,18 @@ export default function AnalyticsPage() {
       if (origin.length === 3) q.set("origin", origin.toUpperCase());
       if (destination.length === 3) q.set("destination", destination.toUpperCase());
     }
-    if (t === "searches" || t === "abandoned") q.set("page", String(page));
+    if (t === "fare-alerts") {
+      if (origin.length === 3) q.set("origin", origin.toUpperCase());
+      if (destination.length === 3) q.set("destination", destination.toUpperCase());
+    }
+    if (t === "notifications") {
+      q.set("channel", channel);
+      if (nStatus) q.set("status", nStatus);
+      if (category) q.set("category", category);
+    }
+    if (t === "searches" || t === "abandoned" || t === "notifications") q.set("page", String(page));
     return `/api/admin/analytics/${t === "abandoned" ? "abandoned-checkouts" : t}?${q}`;
-  }, [query, interval, status, origin, destination, page]);
+  }, [query, interval, status, origin, destination, page, channel, nStatus, category]);
 
   useEffect(() => {
     adminApi("/api/admin/analytics/settings").then(setSettings).catch(() => {});
@@ -74,7 +93,15 @@ export default function AnalyticsPage() {
     let alive = true;
     setLoading(true); setError("");
     const jobs: Promise<unknown>[] = [adminApi(path(tab)).then((d) => { if (alive) setData(d); })];
-    if (tab === "overview") jobs.push(adminApi(`/api/admin/analytics/trend?${query}&interval=${interval}`).then((d: any) => { if (alive) setTrendRows(d.rows ?? []); }));
+    if (tab === "overview") {
+      jobs.push(adminApi(`/api/admin/analytics/trend?${query}&interval=${interval}`).then((d: any) => { if (alive) setTrendRows(d.rows ?? []); }));
+      // Most searched departure airport, destination, route and travel date in the period.
+      Promise.all([
+        adminApi(`/api/admin/analytics/airports?${query}`).catch(() => null),
+        adminApi(`/api/admin/analytics/dates?${query}`).catch(() => null),
+        adminApi(`/api/admin/analytics/sectors?${query}`).catch(() => null),
+      ]).then(([a, d, s]: any[]) => { if (alive) setTops({ departure: a?.departures?.[0], destination: a?.destinations?.[0], date: d?.dates?.[0], route: s?.rows?.[0] }); });
+    }
     Promise.all(jobs).catch((e) => { if (alive) { setError(e.message); setData(null); } }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [tab, path, query, interval]);
@@ -158,6 +185,84 @@ export default function AnalyticsPage() {
       {error && <div style={ui.err}>{error}</div>}
       {loading && !data && <p style={ui.muted}>Loading…</p>}
 
+      {data && tab === "fare-alerts" && (
+        <>
+          <Kpis items={[["Active alerts", data.summary.active], ["Created in period", data.summary.created], ["With WhatsApp", data.summary.whatsapp], ["With email", data.summary.email], ["With push", data.summary.push ?? 0], ["Price drop sent", data.summary.notified]]} />
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12, alignItems: "flex-end" }}>
+            <label style={ui.label}>From<input style={{ ...ui.input, width: 70 }} maxLength={3} placeholder="CCJ" value={origin} onChange={(e) => setOrigin(e.target.value.toUpperCase())} /></label>
+            <label style={ui.label}>To<input style={{ ...ui.input, width: 70 }} maxLength={3} placeholder="DXB" value={destination} onChange={(e) => setDestination(e.target.value.toUpperCase())} /></label>
+          </div>
+          <Section title="Alerts by route">
+            <Table rows={data.routes} cols={[["Route", (r) => `${r.origin} → ${r.destination}`], ["Alerts", (r) => num(r.alerts)], ["WhatsApp", (r) => num(r.whatsapp)], ["Email", (r) => num(r.email)], ["Notified", (r) => num(r.notified)]]} />
+          </Section>
+          <Section title="Subscribers" onCsv={() => download("fare-alerts")} note={`${data.customers ? "Contacts shown." : "Contacts are masked (needs Bookings access)."} Alerts end after the travel date or 3 price-drop messages.${data.capped ? " Only the first 10,000 alerts were read." : ""}`}>
+            <Table rows={data.rows} cols={[
+              ["Created", (r) => when(r.createdAt)], ["Route", (r) => `${r.origin} → ${r.destination}`], ["Travel date", (r) => r.travelDate],
+              ["Price seen", (r) => (r.seenPrice ? money(r.seenPrice, r.currency) : "—")], ["Target", (r) => money(r.targetPrice, r.currency)],
+              ["Last sent", (r) => (r.lastNotifiedPrice ? money(r.lastNotifiedPrice, r.currency) : "—")], ["Messages", (r) => num(r.notifications)],
+              ["WhatsApp", (r) => r.phone ?? "—"], ["Email", (r) => r.email ?? "—"], ["Push", (r) => (r.push ? "Yes" : "—")],
+            ]} />
+          </Section>
+        </>
+      )}
+      {data && tab === "notifications" && (
+        <>
+          <Kpis items={Object.entries((data.summary as any[]).reduce((m: Record<string, number>, r: any) => ({ ...m, [r.status]: (m[r.status] ?? 0) + Number(r.n) }), {})).map(([k, v]) => [k, v as number])} />
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12, alignItems: "flex-end" }}>
+            <label style={ui.label}>Channel
+              <select style={ui.input} value={channel} onChange={(e) => { setChannel(e.target.value as "whatsapp" | "email"); setNStatus(""); setCategory(""); setPage(1); }}>
+                <option value="whatsapp">WhatsApp</option><option value="email">Email</option>
+              </select>
+            </label>
+            <label style={ui.label}>Status
+              <select style={ui.input} value={nStatus} onChange={(e) => { setNStatus(e.target.value); setPage(1); }}>
+                <option value="">All</option>{Object.keys(NOTIFY_COLOR).map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </label>
+            <label style={ui.label}>Type
+              <select style={ui.input} value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
+                <option value="">All</option>{Object.entries(NOTIFY_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+          </div>
+          <Section title="By type" note={channel === "whatsapp" ? "Delivered / read come from Meta's webhook (Cloud API only)." : undefined}>
+            <Table rows={pivot(data.summary)} cols={[["Type", (r) => NOTIFY_TYPES[r.category] ?? r.category], ...Object.keys(NOTIFY_COLOR).map((k) => [k, (r: any) => num(r[k] ?? 0)] as Col)]} />
+          </Section>
+          <Section title="Messages" onCsv={() => download("notifications")}>
+            <Table rows={data.rows} cols={[
+              ["Sent", (r) => when(r.createdAt)], ["Type", (r) => NOTIFY_TYPES[r.category] ?? r.category],
+              ["Status", (r) => <span style={{ color: NOTIFY_COLOR[r.status] ?? "#e2e8f0", fontWeight: 700 }}>{r.status}</span>],
+              ["To", (r) => r.to ?? "—"], [channel === "email" ? "Subject" : "Template", (r) => r.subject ?? "text"], ["Via", (r) => r.via ?? "—"],
+              ["Booking", (r) => (r.bookingId ? <a href={`/bookings/${r.bookingId}`} style={{ color: "#93c5fd" }}>{String(r.bookingId).slice(0, 8)}</a> : "—")],
+              ["Error", (r) => r.error ?? ""],
+            ]} />
+            <Pager page={page} hasMore={data.rows.length === 100} setPage={setPage} />
+          </Section>
+        </>
+      )}
+      {data && tab === "referrals" && (
+        <>
+          <Kpis items={[["Active referrers", data.summary.referrers], ["Link opens", data.summary.clicks], ["Friends joined", data.summary.joined], ["Friends booked", data.summary.booked], [`Rewards paid (₹)`, data.summary.rewardsPaid], ["Joined in period", data.summary.joinedInRange], ["Booked in period", data.summary.bookedInRange]]} />
+          <Section title="Referrers" onCsv={() => download("referrals", { list: "referrers" })} note={`Totals since the start (₹${data.reward} to each side after the friend's first confirmed booking; at most 25 rewards per referrer).`}>
+            <Table rows={data.referrers} cols={[["Customer", (r) => r.referrer], ["Code", (r) => r.code], ["Link opens", (r) => num(r.clicks)], ["Joined", (r) => num(r.joined)], ["Booked", (r) => num(r.booked)], ["Conversion", (r) => `${r.conversion}%`], ["Earned", (r) => money(r.earned)]]} />
+          </Section>
+          <Section title="Referred friends (joined in period)" onCsv={() => download("referrals", { list: "referrals" })}>
+            <Table rows={data.referrals} cols={[["Joined", (r) => when(r.appliedAt)], ["Friend", (r) => r.friend], ["Referred by", (r) => r.referrer], ["Code", (r) => r.code], ["First booking", (r) => (r.booked ? when(r.bookedAt) : "Not yet")], ["Booking", (r) => (r.bookingId ? <a href={`/bookings/${r.bookingId}`} style={{ color: "#93c5fd" }}>{String(r.bookingId).slice(0, 8)}</a> : "—")]]} />
+          </Section>
+        </>
+      )}
+      {data && tab === "overview" && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 16 }}>
+          {([
+            ["Top departure airport", tops.departure ? `${tops.departure.airport} · ${num(tops.departure.searches)} searches` : "—"],
+            ["Top destination", tops.destination ? `${tops.destination.airport} · ${num(tops.destination.searches)} searches` : "—"],
+            ["Top route", tops.route ? `${tops.route.origin} → ${tops.route.destination} · ${num(tops.route.searches)} searches, ${num(tops.route.paidBookings)} paid` : "—"],
+            ["Most popular travel date", tops.date ? `${tops.date.departureDate} · ${num(tops.date.searches)} searches` : "—"],
+          ] as [string, string][]).map(([label, v]) => (
+            <div key={label} style={{ ...ui.card, margin: 0 }}><div style={{ ...ui.muted, textTransform: "uppercase", fontWeight: 700, fontSize: 11 }}>{label}</div><div style={{ color: "#f1f5f9", fontSize: 15, fontWeight: 800, marginTop: 4 }}>{v}</div></div>
+          ))}
+        </div>
+      )}
       {data && tab === "overview" && <Overview d={data} trend={trendRows} interval={interval} setInterval={setInterval} />}
       {data && tab === "sectors" && (
         <Section title="Sectors" onCsv={() => download("sectors")} note="Paid bookings and revenue come from bookings with a successful payment. 'All paid website bookings' also counts bookings made before tracking started.">
@@ -282,6 +387,22 @@ function IntervalPicker({ interval, setInterval }: { interval: string; setInterv
       {(["day", "week", "month"] as const).map((i) => <button key={i} type="button" style={ui.chip(interval === i)} onClick={() => setInterval(i)}>{i === "day" ? "Daily" : i === "week" ? "Weekly" : "Monthly"}</button>)}
     </div>
   );
+}
+
+function Kpis({ items }: { items: [string, number][] }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 16 }}>
+      {items.map(([label, n]) => (
+        <div key={label} style={{ ...ui.card, margin: 0 }}><div style={ui.muted}>{label}</div><div style={{ fontSize: 22, fontWeight: 800, color: "#e2e8f0" }}>{num(n)}</div></div>
+      ))}
+    </div>
+  );
+}
+
+function pivot(summary: { category: string; status: string; n: number }[]) {
+  const m = new Map<string, Record<string, unknown>>();
+  for (const r of summary ?? []) m.set(r.category, { ...(m.get(r.category) ?? { category: r.category }), [r.status]: Number(r.n) });
+  return [...m.values()];
 }
 
 function Section({ title, children, onCsv, note, extra }: { title: string; children: React.ReactNode; onCsv?: () => void; note?: string; extra?: React.ReactNode }) {

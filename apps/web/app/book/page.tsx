@@ -1,5 +1,6 @@
 "use client";
 
+import { adsAttribution, track } from "../lib/tracking";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { SeatPicker, seatCss, type SegmentSeatMap } from "./SeatPicker";
 import { ScanDocument, type ScannedTraveller } from "../components/ScanDocument";
@@ -51,6 +52,11 @@ type Review = {
     panApplicable: boolean; documentIdApplicable: boolean; documentIdMandatory: boolean;
   };
 };
+
+// Tracking event for a chosen fare (lib/tracking.ts; nothing is sent without cookie consent).
+function trackFare(f: FareInfo, travellers: number) {
+  return { origin: f.origin, destination: f.destination, departureDate: f.departureTime?.slice(0, 10), adults: travellers, value: f.totalFare, currency: f.currency };
+}
 
 type FareInfo = {
   fareId: string; supplier: string;
@@ -243,9 +249,12 @@ type PayMethod = PayGateway | "WALLET";
 export default function BookPage() {
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "https://api.zamrabooking.com";
   const [fare, setFare] = useState<FareInfo | null>(null);
+  const fareKey = fare ? `${fare.fareId}` : "";
+  useEffect(() => { if (fare) track("view_item", trackFare(fare, 1)); }, [fareKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [passengers, setPassengers] = useState<Passenger[]>([emptyPassenger()]);
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [waOptIn, setWaOptIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [bookingUncertain, setBookingUncertain] = useState(false);
   // Booking saved as PAYMENT_PENDING; retrying only restarts the payment, never re-books.
@@ -754,6 +763,7 @@ export default function BookPage() {
       supplier:      fare.supplier,
       contactEmail:  email.trim(),
       contactPhone:  phone.trim(),
+      ...(waOptIn ? { whatsappOptIn: true } : {}),
       origin:        fare.origin,
       destination:   fare.destination,
       departureDate: fare.departureTime.slice(0, 10),
@@ -781,6 +791,8 @@ export default function BookPage() {
       // Customer search tracking: the API links the booking to the search it came from (the booking itself ignores it).
       ...(isUuid(new URLSearchParams(window.location.search).get("se")) ? { searchEventId: new URLSearchParams(window.location.search).get("se") } : {}),
       ...(leadAgentNumber ? { leadAgentNumber } : {}),
+      // Ads cookies accepted: lets the server send the Purchase to Meta (lib/tracking.ts). The booking ignores it.
+      ...(adsAttribution() ? { ads: adsAttribution() } : {}),
       passengers:    passengers.map((p) => ({
         type:           p.type,
         gender:         p.gender,
@@ -851,6 +863,7 @@ export default function BookPage() {
     if (!reviewing) { setReviewing(true); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     setError("");
     setSubmitting(true);
+    if (!pendingPayment) track("begin_checkout", trackFare(fare, passengers.length));
     if (pendingPayment) {
       try {
         await payBooking(pendingPayment.bookingId, pendingPayment.checkoutToken);
@@ -1255,6 +1268,10 @@ export default function BookPage() {
             <Input l="Email address" t="email" v={email} c={setEmail} r />
             <Input l="Mobile number" t="tel"   v={phone} c={setPhone} r ph="+91…" />
           </div>
+          <label className="wa-optin" style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 10, fontSize: 13, color: "#475569" }}>
+            <input type="checkbox" checked={waOptIn} onChange={(e) => setWaOptIn(e.target.checked)} style={{ marginTop: 2 }} />
+            <span>Send me booking updates, trip reminders and a reminder if I don&apos;t finish this booking on WhatsApp. Reply STOP anytime to end reminders.</span>
+          </label>
         </section>
         {(cond?.gstApplicable || cond?.gstMandatory || !review) && (
           <section className="card">

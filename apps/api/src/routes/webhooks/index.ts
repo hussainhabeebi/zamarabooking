@@ -4,6 +4,7 @@ import { razorpayWebhook }  from "./razorpay.js";
 import { nomodWebhook }     from "./nomod.js";
 import { phonePeWebhook }   from "./phonepe.js";
 import { leadvyneWebhook }  from "./leadvyne.js";
+import { whatsappWebhook, whatsappWebhookVerify } from "./whatsapp.js";
 
 export const webhookRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -12,6 +13,9 @@ webhookRoutes.post("/razorpay",  razorpayWebhook);
 webhookRoutes.post("/nomod",     nomodWebhook);
 webhookRoutes.post("/phonepe",   phonePeWebhook);
 webhookRoutes.post("/leadvyne",  leadvyneWebhook);
+// Meta WhatsApp Cloud API: subscription check + signed delivery / reply events
+webhookRoutes.get("/whatsapp",   whatsappWebhookVerify);
+webhookRoutes.post("/whatsapp",  whatsappWebhook);
 
 // Booking engine → Leadvyne notification passthrough
 webhookRoutes.post("/notify/whatsapp", async (c) => {
