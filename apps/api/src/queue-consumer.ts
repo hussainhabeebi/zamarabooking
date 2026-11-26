@@ -7,7 +7,7 @@ import type { Env } from "./types.js";
 import { createDb } from "@zamrabooking/db";
 import {
   bookings, bookingPassengers, payments, walletAccounts, walletTransactions,
-  tenants, tenantSupplierConfigs, leadvyneConfigs,
+  tenants, tenantSupplierConfigs,
 } from "@zamrabooking/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { getBookableAdapter, TripjackClient } from "@zamrabooking/suppliers";
@@ -26,9 +26,9 @@ import { renderETicketHtml, storeETicket } from "./lib/eticket.js";
 import { bytesToBase64, eticketDocument, eticketFileName, renderETicketPdf } from "./lib/eticket-pdf.js";
 import { renderItineraryHtml } from "./lib/itinerary.js";
 import { parseBookingDetails } from "./lib/trips.js";
-import { sendWhatsApp, buildBookingConfirmationMessage } from "./lib/notify.js";
+import { buildBookingConfirmationMessage } from "./lib/notify.js";
 import { emailLayout, getEmailSettings, sendMail } from "./lib/email.js";
-import { emailShell, escapeHtml, money, notifyCustomer, WEB_URL } from "./lib/customer-notify.js";
+import { emailShell, escapeHtml, money, notifyCustomer, sendCustomerWhatsApp, WEB_URL } from "./lib/customer-notify.js";
 import { isOfflineSupplier, takeManualSeats } from "./lib/flight-sources.js";
 import { confirmGroupSeats } from "./lib/group-fares.js";
 import { bookOnAkbar } from "./lib/akbar-booking-runner.js";
@@ -971,26 +971,13 @@ async function handleNotifyOtp(
   env: Env,
   data: NotifyOtpMsg,
 ): Promise<void> {
-  // Get tenant Leadvyne config for WhatsApp delivery
-  const [leadvyne] = await db
-    .select({
-      chatwootBaseUrl:  leadvyneConfigs.chatwootBaseUrl,
-      chatwootInboxId:  leadvyneConfigs.chatwootInboxId,
-      chatwootApiToken: leadvyneConfigs.chatwootApiToken,
-    })
-    .from(leadvyneConfigs)
-    .where(and(eq(leadvyneConfigs.tenantId, data.tenantId), eq(leadvyneConfigs.isActive, true)))
-    .limit(1);
-
-  if (leadvyne?.chatwootBaseUrl && leadvyne.chatwootInboxId && leadvyne.chatwootApiToken) {
-    await sendWhatsApp({
-      phone:            data.phone,
-      message:          `Your ZamraBooking OTP is: *${data.otp}*\nValid for 10 minutes. Do not share this with anyone.`,
-      chatwootBaseUrl:  leadvyne.chatwootBaseUrl,
-      chatwootInboxId:  leadvyne.chatwootInboxId,
-      chatwootApiToken: leadvyne.chatwootApiToken,
-    });
-  }
+  // WhatsApp Cloud API (authentication template) or the tenant's Leadvyne/Chatwoot inbox.
+  const r = await sendCustomerWhatsApp(env, db, data.tenantId, {
+    phone: data.phone,
+    text: `Your ZamraBooking OTP is: *${data.otp}*\nValid for 10 minutes. Do not share this with anyone.`,
+    template: { key: "otp", bodyParams: [data.otp], buttonUrlParam: data.otp },
+  });
+  if (!r.ok && r.via) console.error(`[NotifyQueue] OTP WhatsApp failed: ${r.error ?? "unknown error"}`);
 }
 
 async function handleNotifyBookingConfirmation(
@@ -1015,16 +1002,6 @@ async function handleNotifyBookingConfirmation(
     .select()
     .from(tenants)
     .where(eq(tenants.id, data.tenantId))
-    .limit(1);
-
-  const [leadvyne] = await db
-    .select({
-      chatwootBaseUrl:  leadvyneConfigs.chatwootBaseUrl,
-      chatwootInboxId:  leadvyneConfigs.chatwootInboxId,
-      chatwootApiToken: leadvyneConfigs.chatwootApiToken,
-    })
-    .from(leadvyneConfigs)
-    .where(and(eq(leadvyneConfigs.tenantId, data.tenantId), eq(leadvyneConfigs.isActive, true)))
     .limit(1);
 
   const fd = booking.flightData as Record<string, unknown>;
@@ -1070,30 +1047,29 @@ async function handleNotifyBookingConfirmation(
     });
   }
 
-  // Send WhatsApp via Leadvyne/Chatwoot (the confirmation only; not again for a ticket-number update)
-  if (!ticketUpdate && booking.contactPhone && leadvyne?.chatwootBaseUrl && leadvyne.chatwootInboxId && leadvyne.chatwootApiToken) {
-    try {
-      const waMessage = buildBookingConfirmationMessage({
-        brandName:    tenantRow?.name ?? "ZamraBooking",
-        pnr:          booking.pnr ?? "",
-        origin:       fd.origin as string,
-        destination:  fd.destination as string,
-        departureTime: fd.departureTime as string,
-        passengerNames,
-        totalAmount:  Number(booking.totalAmount),
-        currency:     booking.currency,
-      });
-
-      await sendWhatsApp({
-        phone:             booking.contactPhone,
-        message:           waMessage,
-        chatwootBaseUrl:   leadvyne.chatwootBaseUrl,
-        chatwootInboxId:   leadvyne.chatwootInboxId,
-        chatwootApiToken:  leadvyne.chatwootApiToken,
-      });
-    } catch (err) {
-      console.error("WhatsApp send failed (non-fatal):", err);
-    }
+  // WhatsApp — Cloud API template or Leadvyne/Chatwoot (the confirmation only; not again for a ticket-number update)
+  if (!ticketUpdate && booking.contactPhone) {
+    const brandName = tenantRow?.name ?? "ZamraBooking";
+    const waMessage = buildBookingConfirmationMessage({
+      brandName,
+      pnr:          booking.pnr ?? "",
+      origin:       fd.origin as string,
+      destination:  fd.destination as string,
+      departureTime: fd.departureTime as string,
+      passengerNames,
+      totalAmount:  Number(booking.totalAmount),
+      currency:     booking.currency,
+    });
+    const depDate = fd.departureTime ? new Date(fd.departureTime as string).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+    const r = await sendCustomerWhatsApp(env, db, data.tenantId, {
+      phone: booking.contactPhone, text: waMessage,
+      template: {
+        key: "booking_confirmation",
+        bodyParams: [brandName, booking.pnr ?? "-", `${fd.origin ?? booking.origin} → ${fd.destination ?? booking.destination}`, depDate || "-",
+          passengerNames.join(", ") || "-", money(Number(booking.totalAmount), booking.currency)],
+      },
+    });
+    if (!r.ok && r.via) console.error("WhatsApp send failed (non-fatal):", r.error);
   }
 }
 

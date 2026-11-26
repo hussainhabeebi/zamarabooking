@@ -1,14 +1,32 @@
-// POST /api/whatsapp/send     — send message to WhatsApp via Leadvyne
-// POST /api/whatsapp/template — send template message (for e-ticket / booking confirmation)
-// GET  /api/whatsapp/status   — check connection status with Leadvyne
+// POST /api/whatsapp/send     — send a message (staff only)
+// POST /api/whatsapp/template — send an approved template message (staff only)
+// GET  /api/whatsapp/status   — connection check for Admin → Settings → WhatsApp
+//
+// Provider "WABA_DIRECT" (or the WHATSAPP_CLOUD_* secrets with no tenant settings):
+// Meta's WhatsApp Cloud API directly (lib/whatsapp-cloud.ts). Otherwise Leadvyne.
 
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { HTTPException } from "hono/http-exception";
 import type { Env, Variables } from "../types.js";
+import { ADMIN_ROLES } from "../lib/admin-access.js";
+import { normalizeWaPhone, resolveWaCloudConfig, sendWaText, type WaSendResult } from "../lib/whatsapp-cloud.js";
 
 export const whatsappRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+// Sending from the business number is for admin-panel users only, not customers or agencies.
+whatsappRoutes.use("*", async (c, next) => {
+  if (!(ADMIN_ROLES as readonly string[]).includes(c.get("userRole") ?? "")) {
+    throw new HTTPException(403, { message: "Admin access required" });
+  }
+  return next();
+});
+
+function cloudResult(r: WaSendResult) {
+  if (!r.ok) throw new HTTPException(502, { message: `WhatsApp Cloud API error${r.code ? ` ${r.code}` : ""}: ${r.error}` });
+  return { ok: true, provider: "WABA_DIRECT", id: r.id };
+}
 
 // ── Leadvyne client helpers ────────────────────────────────────────────────────
 
@@ -70,6 +88,22 @@ const sendSchema = z.object({
 
 whatsappRoutes.post("/send", zValidator("json", sendSchema), async (c) => {
   const { to, message, mediaUrl, mediaType } = c.req.valid("json");
+  const cloud = await resolveWaCloudConfig(c.env, c.get("tenantId"));
+  if (cloud) {
+    const phone = normalizeWaPhone(to, cloud.defaultCountryCode);
+    if (!phone) throw new HTTPException(400, { message: "Invalid WhatsApp number" });
+    if (mediaUrl) {
+      const type = mediaType ?? "document";
+      const res = await fetch(`https://graph.facebook.com/${cloud.apiVersion}/${encodeURIComponent(cloud.phoneNumberId)}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cloud.accessToken}` },
+        body: JSON.stringify({ messaging_product: "whatsapp", to: phone, type, [type]: { link: mediaUrl, ...(type === "audio" ? {} : { caption: message }) } }),
+      });
+      const d = await res.json().catch(() => ({})) as { messages?: { id: string }[]; error?: { message?: string; code?: number } };
+      return c.json(cloudResult(res.ok && d.messages?.[0] ? { ok: true, id: d.messages[0].id } : { ok: false, error: d.error?.message ?? `HTTP ${res.status}`, ...(d.error?.code ? { code: d.error.code } : {}) }));
+    }
+    return c.json(cloudResult(await sendWaText(cloud, phone, message)));
+  }
   const cfg = await getLeadvyneConfig(c.env, c.get("tenantId"));
 
   const payload: Record<string, unknown> = { to, message };
@@ -93,6 +127,21 @@ const templateSchema = z.object({
 
 whatsappRoutes.post("/template", zValidator("json", templateSchema), async (c) => {
   const body = c.req.valid("json");
+  const cloud = await resolveWaCloudConfig(c.env, c.get("tenantId"));
+  if (cloud) {
+    const phone = normalizeWaPhone(body.to, cloud.defaultCountryCode);
+    if (!phone) throw new HTTPException(400, { message: "Invalid WhatsApp number" });
+    const res = await fetch(`https://graph.facebook.com/${cloud.apiVersion}/${encodeURIComponent(cloud.phoneNumberId)}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cloud.accessToken}` },
+      body: JSON.stringify({
+        messaging_product: "whatsapp", to: phone, type: "template",
+        template: { name: body.templateName, language: { code: body.language }, components: body.components ?? [] },
+      }),
+    });
+    const d = await res.json().catch(() => ({})) as { messages?: { id: string }[]; error?: { message?: string; code?: number } };
+    return c.json(cloudResult(res.ok && d.messages?.[0] ? { ok: true, id: d.messages[0].id } : { ok: false, error: d.error?.message ?? `HTTP ${res.status}`, ...(d.error?.code ? { code: d.error.code } : {}) }));
+  }
   const cfg  = await getLeadvyneConfig(c.env, c.get("tenantId"));
 
   const result = await leadvyneFetch(cfg, "/v1/messages/template", {
@@ -105,6 +154,16 @@ whatsappRoutes.post("/template", zValidator("json", templateSchema), async (c) =
 });
 
 whatsappRoutes.get("/status", async (c) => {
+  const cloud = await resolveWaCloudConfig(c.env, c.get("tenantId"));
+  if (cloud) {
+    // Reads the business number's details: proves the token and phone number ID work.
+    const res = await fetch(`https://graph.facebook.com/${cloud.apiVersion}/${encodeURIComponent(cloud.phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating`, {
+      headers: { Authorization: `Bearer ${cloud.accessToken}` },
+    }).catch(() => null);
+    const d = await res?.json().catch(() => ({})) as { display_phone_number?: string; verified_name?: string; quality_rating?: string; error?: { message?: string } } | undefined;
+    if (res?.ok) return c.json({ configured: true, provider: "WABA_DIRECT", status: "connected", phone: d?.display_phone_number, name: d?.verified_name, quality: d?.quality_rating });
+    return c.json({ configured: true, provider: "WABA_DIRECT", status: "error", error: d?.error?.message ?? "Could not reach the WhatsApp Cloud API" });
+  }
   try {
     const cfg    = await getLeadvyneConfig(c.env, c.get("tenantId"));
     const result = await leadvyneFetch(cfg, "/v1/instance/status");

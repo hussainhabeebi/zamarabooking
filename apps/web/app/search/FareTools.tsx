@@ -104,7 +104,7 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
     try {
       const res = await fetch(`${API}/api/fares/alerts`, {
         method: "POST", headers: { ...HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ origin, destination, date, currency, targetPrice: toFare(Number(target)), ...(isEmail ? { email: value } : { phone: value }) }),
+        body: JSON.stringify({ origin, destination, date, currency, targetPrice: toFare(Number(target)), ...(cheapest ? { seenPrice: cheapest } : {}), ...(isEmail ? { email: value } : { phone: value }) }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setError(typeof d.error === "string" ? d.error : "Couldn't create the alert."); return; }
@@ -129,6 +129,7 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
       <label>Email or WhatsApp number
         <input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="you@email.com or +971 50 123 4567" autoComplete="email" />
       </label>
+      {contact.trim() && !contact.includes("@") && <small>By adding your number you agree to get price alerts on WhatsApp. Reply STOP anytime to end them.</small>}
       {error && <small className="ft-err" role="alert">{error}</small>}
       <div className="ft-row">
         <button type="submit" className="ft-btn primary" disabled={busy || !(Number(target) > 0)}>{busy ? "Saving…" : "Create alert"}</button>

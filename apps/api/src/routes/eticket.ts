@@ -2,6 +2,7 @@
 // POST /api/eticket/:bookingId/send — send e-ticket via WhatsApp (Leadvyne) + email (Resend)
 
 import { emailLayout, sendMail } from "../lib/email.js";
+import { sendCustomerWhatsApp } from "../lib/customer-notify.js";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
@@ -77,9 +78,9 @@ eticketRoutes.post("/:bookingId/send", zValidator("json", sendSchema), async (c)
 
   const results: Record<string, unknown> = {};
 
-  // ── WhatsApp via Leadvyne ──────────────────────────────────────────────────
-  if (body.channels.includes("WHATSAPP") && c.env.LEADVYNE_API_KEY) {
-    const phone = body.whatsappPhone ?? booking.whatsappPhone;
+  // ── WhatsApp: Cloud API directly, else Leadvyne/Chatwoot ─────────────────────
+  if (body.channels.includes("WHATSAPP")) {
+    const phone = body.whatsappPhone ?? booking.whatsappPhone ?? booking.contactPhone;
     if (phone) {
       const msg = [
         `✈️ *Booking Confirmed!*`,
@@ -90,20 +91,25 @@ eticketRoutes.post("/:bookingId/send", zValidator("json", sendSchema), async (c)
         `📄 Download your e-ticket:`,
         eticketUrl,
       ].join("\n");
-
-      try {
-        const waRes = await fetch(`${c.env.LEADVYNE_BASE_URL ?? "https://api.leadvyne.com"}/v1/messages/send`, {
-          method: "POST",
-          headers: {
-            "Content-Type":  "application/json",
-            "Authorization": `Bearer ${c.env.LEADVYNE_API_KEY}`,
-            "X-Instance-ID": c.env.LEADVYNE_INSTANCE_ID ?? "",
-          },
-          body: JSON.stringify({ to: phone, message: msg }),
-        });
-        results.whatsapp = { ok: waRes.ok, status: waRes.status };
-      } catch (err: any) {
-        results.whatsapp = { ok: false, error: err.message };
+      const r = await sendCustomerWhatsApp(c.env, db, tenantId, { phone, text: msg });
+      if (r.via || !c.env.LEADVYNE_API_KEY) {
+        results.whatsapp = r.ok ? { ok: true, via: r.via, ...(r.id ? { id: r.id } : {}) } : { ok: false, error: r.error };
+      } else {
+        // Leadvyne messaging API (platform secrets), as before.
+        try {
+          const waRes = await fetch(`${c.env.LEADVYNE_BASE_URL ?? "https://api.leadvyne.com"}/v1/messages/send`, {
+            method: "POST",
+            headers: {
+              "Content-Type":  "application/json",
+              "Authorization": `Bearer ${c.env.LEADVYNE_API_KEY}`,
+              "X-Instance-ID": c.env.LEADVYNE_INSTANCE_ID ?? "",
+            },
+            body: JSON.stringify({ to: phone, message: msg }),
+          });
+          results.whatsapp = { ok: waRes.ok, status: waRes.status, via: "leadvyne" };
+        } catch (err: any) {
+          results.whatsapp = { ok: false, error: err.message };
+        }
       }
     } else {
       results.whatsapp = { ok: false, error: "No WhatsApp phone on booking" };

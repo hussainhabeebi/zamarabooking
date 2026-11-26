@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { API, apiHeaders } from "../../../lib/api";
 import EmailSettings from "./EmailSettings";
 
@@ -412,12 +412,20 @@ function WhatsAppSettings() {
     eticketTemplate: "zamra_eticket_v1",
     bookingConfirmTemplate: "zamra_booking_confirm_v1",
     webhookSecret: "",
+    cloud: { accessToken: "", accessTokenSet: false, phoneNumberId: "", businessAccountId: "", apiVersion: "v21.0" },
+    templates: {
+      fare_drop:            { name: "zamra_fare_drop_ml",       language: "ml" },
+      booking_confirmation: { name: "zamra_booking_confirm_v1", language: "en" },
+      otp:                  { name: "zamra_otp",                language: "en" },
+    } as Record<"fare_drop" | "booking_confirmation" | "otp", { name: string; language: string }>,
+    platformCloud: false,
   });
+  const [statusDetail, setStatusDetail] = useState("");
 
   useEffect(() => {
     fetch(`${API}/api/admin/settings/whatsapp`, { headers: apiHeaders() })
       .then((r) => r.json())
-      .then((d: any) => { setS((p) => ({ ...p, ...d })); setLoading(false); })
+      .then((d: any) => { setS((p) => ({ ...p, ...d, cloud: { ...p.cloud, ...(d.cloud ?? {}) }, templates: { ...p.templates, ...(d.templates ?? {}) } })); setLoading(false); })
       .catch(() => setLoading(false));
   }, []);
 
@@ -431,9 +439,10 @@ function WhatsAppSettings() {
       });
       if (!saveRes.ok) throw new Error("Unable to save WhatsApp settings");
       const res = await fetch(`${API}/api/whatsapp/status`, { headers: apiHeaders() });
-      const d = await res.json() as { configured?: boolean; status?: string };
+      const d = await res.json() as { configured?: boolean; status?: string; phone?: string; name?: string; error?: string };
       setStatus(res.ok && d.configured && d.status !== "error" ? "connected" : "error");
-    } catch { setStatus("error"); }
+      setStatusDetail(d.phone ? `${d.name ? `${d.name} · ` : ""}${d.phone}` : d.error ?? "");
+    } catch { setStatus("error"); setStatusDetail(""); }
   }
 
   async function save(e: React.FormEvent) {
@@ -460,6 +469,72 @@ function WhatsAppSettings() {
 
       {s.enabled && (
         <>
+          <div style={{ marginBottom: 16 }}>
+            <Label>Provider</Label>
+            <select value={s.provider} onChange={(e) => setS((p) => ({ ...p, provider: e.target.value as "LEADVYNE" | "WABA_DIRECT" }))} style={inputStyle}>
+              <option value="WABA_DIRECT">WhatsApp Cloud API (Meta, direct)</option>
+              <option value="LEADVYNE">Leadvyne / Chatwoot</option>
+            </select>
+            <Hint>Cloud API sends price alerts, OTPs and booking confirmations straight from your WhatsApp Business number.</Hint>
+          </div>
+
+          {s.provider === "WABA_DIRECT" && (
+          <div style={{ background: "#0f172a", borderRadius: 10, padding: 16, marginBottom: 16 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase",
+              letterSpacing: ".05em", marginBottom: 12 }}>WhatsApp Cloud API</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div style={{ gridColumn: "span 2" }}>
+                <Label>Permanent Access Token</Label>
+                <input type="password" autoComplete="off" placeholder={s.cloud.accessTokenSet ? "Saved — leave blank to keep" : (s.platformCloud ? "Blank: use the platform number (Worker secret)" : "EAAG••••")}
+                  value={s.cloud.accessToken}
+                  onChange={(e) => setS((p) => ({ ...p, cloud: { ...p.cloud, accessToken: e.target.value } }))}
+                  style={inputStyle} />
+                <Hint>System-user token from Meta Business Settings with the whatsapp_business_messaging permission.</Hint>
+              </div>
+              <div>
+                <Label>Phone Number ID</Label>
+                <input type="text" inputMode="numeric" placeholder="1234567890123456" value={s.cloud.phoneNumberId}
+                  onChange={(e) => setS((p) => ({ ...p, cloud: { ...p.cloud, phoneNumberId: e.target.value } }))}
+                  style={inputStyle} />
+                <Hint>Meta → WhatsApp → API setup (not the phone number itself)</Hint>
+              </div>
+              <div>
+                <Label>WhatsApp Business Account ID</Label>
+                <input type="text" inputMode="numeric" placeholder="optional" value={s.cloud.businessAccountId}
+                  onChange={(e) => setS((p) => ({ ...p, cloud: { ...p.cloud, businessAccountId: e.target.value } }))}
+                  style={inputStyle} />
+              </div>
+              <div>
+                <Label>Graph API Version</Label>
+                <input type="text" placeholder="v21.0" value={s.cloud.apiVersion}
+                  onChange={(e) => setS((p) => ({ ...p, cloud: { ...p.cloud, apiVersion: e.target.value } }))}
+                  style={inputStyle} />
+              </div>
+              <div>
+                <Label>Default Country Code</Label>
+                <input type="text" placeholder="91" value={s.defaultCountryCode}
+                  onChange={(e) => setS((p) => ({ ...p, defaultCountryCode: e.target.value }))}
+                  style={inputStyle} />
+                <Hint>Added to 10-digit numbers (91 = India, 971 = UAE)</Hint>
+              </div>
+              <div style={{ gridColumn: "span 2" }}>
+                <Hint>Webhook callback URL: <code style={codeStyle}>https://api.zamrabooking.com/webhooks/whatsapp</code> — verify token = Worker secret <code style={codeStyle}>WHATSAPP_VERIFY_TOKEN</code>; subscribe to <code style={codeStyle}>messages</code>. Customers can reply STOP to end price alerts.</Hint>
+              </div>
+            </div>
+            <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+              <button type="button" onClick={testConnection} style={{
+                background: "#0f172a", color: "#94a3b8", border: "1px solid #334155",
+                borderRadius: 8, padding: "7px 16px", fontWeight: 600, fontSize: 12, cursor: "pointer",
+              }}>
+                Save &amp; Test Connection
+              </button>
+              {status === "connected" && <span style={{ color: "#4ade80", fontSize: 13 }}>✓ Connected{statusDetail ? ` — ${statusDetail}` : ""}</span>}
+              {status === "error"     && <span style={{ color: "#f87171", fontSize: 13 }}>✗ Connection failed{statusDetail ? ` — ${statusDetail}` : ""}</span>}
+            </div>
+          </div>
+          )}
+
+          {s.provider === "LEADVYNE" && (
           <div style={{ background: "#0f172a", borderRadius: 10, padding: 16, marginBottom: 16 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase",
               letterSpacing: ".05em", marginBottom: 12 }}>Leadvyne Configuration</div>
@@ -511,7 +586,41 @@ function WhatsAppSettings() {
               {status === "error"     && <span style={{ color: "#f87171", fontSize: 13 }}>✗ Connection failed</span>}
             </div>
           </div>
+          )}
 
+          {s.provider === "WABA_DIRECT" && (
+          <div style={{ background: "#0f172a", borderRadius: 10, padding: 16, marginBottom: 16 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase",
+              letterSpacing: ".05em", marginBottom: 12 }}>Approved Meta Templates</div>
+            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
+              {([
+                ["fare_drop", "Fare drop alert"],
+                ["booking_confirmation", "Booking confirmation"],
+                ["otp", "OTP (authentication)"],
+              ] as const).map(([key, label]) => (
+                <Fragment key={key}>
+                  <div>
+                    <Label>{label} — template name</Label>
+                    <input type="text" value={s.templates[key]?.name ?? ""}
+                      onChange={(e) => setS((p) => ({ ...p, templates: { ...p.templates, [key]: { ...p.templates[key], name: e.target.value } } }))}
+                      style={inputStyle} />
+                  </div>
+                  <div>
+                    <Label>Language</Label>
+                    <input type="text" value={s.templates[key]?.language ?? ""}
+                      onChange={(e) => setS((p) => ({ ...p, templates: { ...p.templates, [key]: { ...p.templates[key], language: e.target.value } } }))}
+                      style={inputStyle} />
+                  </div>
+                </Fragment>
+              ))}
+            </div>
+            <Hint style={{ marginTop: 8 }}>
+              Business-initiated messages need a template approved in WhatsApp Manager. Until a template is approved, a plain-text message is tried instead (delivered only within 24 h of the customer&apos;s last WhatsApp message). Template texts: docs/whatsapp-cloud-api.md.
+            </Hint>
+          </div>
+          )}
+
+          {s.provider === "LEADVYNE" && (
           <div style={{ background: "#0f172a", borderRadius: 10, padding: 16, marginBottom: 16 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase",
               letterSpacing: ".05em", marginBottom: 12 }}>Message Templates</div>
@@ -533,6 +642,7 @@ function WhatsAppSettings() {
               Template names must match approved Meta WhatsApp Business templates in your Leadvyne account.
             </Hint>
           </div>
+          )}
         </>
       )}
 
@@ -684,7 +794,7 @@ export default function SettingsPage() {
         <EmailSettings />
       </Section>
 
-      <Section color="#25D366" title="WhatsApp Messaging" badge="Leadvyne · WABA">
+      <Section color="#25D366" title="WhatsApp Messaging" badge="Cloud API · Leadvyne">
         <WhatsAppSettings />
       </Section>
 
@@ -702,6 +812,10 @@ export default function SettingsPage() {
             ["NOMOD_API_KEY",           "NoMod API key"],
             ["NOMOD_API_SECRET",        "NoMod API secret"],
             ["NOMOD_WEBHOOK_SECRET",    "NoMod webhook signing secret"],
+            ["WHATSAPP_CLOUD_ACCESS_TOKEN", "WhatsApp Cloud API token (platform number, used when a tenant saved none)"],
+            ["WHATSAPP_PHONE_NUMBER_ID",    "WhatsApp Cloud API phone number ID (platform number)"],
+            ["WHATSAPP_APP_SECRET",         "Meta app secret — verifies /webhooks/whatsapp"],
+            ["WHATSAPP_VERIFY_TOKEN",       "Random string entered as the webhook verify token in Meta"],
             ["LEADVYNE_API_KEY",        "Leadvyne API key"],
             ["LEADVYNE_API_SECRET",     "Leadvyne API secret"],
             ["LEADVYNE_BASE_URL",       "Leadvyne base URL (e.g. https://api.leadvyne.com)"],
