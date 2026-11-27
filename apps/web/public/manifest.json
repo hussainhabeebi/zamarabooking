@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "ZamraBooking",
   "short_name": "ZamraBooking",
   "description": "Flights, hotels and travel support \u2014 India, the Gulf and beyond",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#0D4B96",
