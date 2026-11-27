@@ -3,6 +3,8 @@ import type { Db } from "@zamrabooking/db";
 
 export interface Env {
   ENVIRONMENT:          string;
+  // Customer sign-in OTP by SMS (lib/sms.ts). "test" works outside production only.
+  SMS_PROVIDER?:        string;
   PLATFORM_TENANT_SLUG: string;
   SESSIONS_KV:      KVNamespace;
   TENANT_CACHE_KV:  KVNamespace;

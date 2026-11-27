@@ -7,9 +7,10 @@ import { z } from "zod";
 import { HTTPException } from "hono/http-exception";
 import { SignJWT } from "jose";
 import { users, userSessions } from "@zamrabooking/db/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, inArray } from "drizzle-orm";
 import type { Env, Variables } from "../types.js";
 import { socialAuthRoutes } from "./social-auth.js";
+import { checkOtp, normalizePhone, phoneVariants, requestOtp } from "../lib/customer-otp.js";
 
 export const authRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 authRoutes.route("/social", socialAuthRoutes);
@@ -150,15 +151,71 @@ authRoutes.post("/customer/reset/:token", zValidator("json", z.object({ password
   return c.json({ ...(await issueCustomerToken(c.env, db, u.id, t.tenantId)), email: u.email });
 });
 
-async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string) {
+// Customer sessions: 1 day by default; 30 days for mobile-number sign-in (the website keeps the customer signed in).
+export const CUSTOMER_SESSION_DAYS_OTP = 30;
+async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string, days = 1) {
   const sessionId = crypto.randomUUID();
+  const seconds = days * 86400;
   const token = await new SignJWT({ userId, tenantId, role: "CUSTOMER", scope: "customer-profile", sessionId })
-    .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("24h")
+    .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime(`${days * 24}h`)
     .sign(new TextEncoder().encode(env.JWT_SECRET));
-  await env.SESSIONS_KV.put(`session:${userId}`, JSON.stringify({ userId, tenantId, role: "CUSTOMER", sessionId }), { expirationTtl: 86400 });
+  await env.SESSIONS_KV.put(`session:${userId}`, JSON.stringify({ userId, tenantId, role: "CUSTOMER", sessionId }), { expirationTtl: seconds });
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
-  return { token, expiresIn: 86400, role: "CUSTOMER" as const };
+  return { token, expiresIn: seconds, role: "CUSTOMER" as const };
 }
+
+// ── Customer sign-in with mobile number + SMS code (lib/customer-otp.ts) ────────────
+// POST /api/auth/customer/otp/request  { phone }                → { ok, resendAfter, expiresIn }
+// POST /api/auth/customer/otp/verify   { phone, code, name? }   → { token, expiresIn (30 days), customer, created }
+// A number not yet on any account creates a customer account (name required). Agent / staff numbers are refused.
+authRoutes.post("/customer/otp/request", zValidator("json", z.object({ phone: z.string().trim().min(6).max(24) })), async (c) => {
+  const r = await requestOtp(c.env, c.get("tenantId"), c.req.valid("json").phone, c.req.header("cf-connecting-ip") ?? "");
+  if (!r.ok) return c.json({ error: r.error, ...(r.retryAfter ? { retryAfter: r.retryAfter } : {}) }, r.status);
+  return c.json(r);
+});
+
+authRoutes.post("/customer/otp/verify", zValidator("json", z.object({
+  phone: z.string().trim().min(6).max(24),
+  code:  z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"),
+  name:  z.string().trim().max(100).optional(),
+})), async (c) => {
+  const body = c.req.valid("json");
+  const db = c.get("db");
+  const tenantId = c.get("tenantId");
+  const name = (body.name ?? "").replace(/\s+/g, " ").trim();
+  // Before using the code: a new number needs a name, so a missing one doesn't waste the code.
+  const findUser = (phone: string) => db.select().from(users)
+    .where(and(eq(users.tenantId, tenantId), inArray(users.phone, phoneVariants(phone)))).limit(1);
+
+  const normalized = normalizePhone(body.phone);
+  if (!normalized) return c.json({ error: "Enter a valid mobile number with country code." }, 400);
+  const [existing] = await findUser(normalized);
+  if (!existing && name.length < 2) return c.json({ error: "Please enter your name.", needName: true }, 400);
+
+  const check = await checkOtp(c.env, tenantId, body.phone, body.code);
+  if (!check.ok) return c.json({ error: check.error }, 401);
+  let user = existing;
+  let created = false;
+
+  if (user && user.role !== "CUSTOMER") {
+    return c.json({ error: "This number belongs to a business account. Please sign in through the agent portal." }, 409);
+  }
+  if (user && !user.isActive) return c.json({ error: "This account is not active. Please contact us." }, 403);
+  if (!user) {
+    [user] = await db.insert(users).values({
+      tenantId, name, phone: check.phone, role: "CUSTOMER", isActive: true, phoneVerified: true, emailVerified: false,
+    }).onConflictDoNothing().returning();
+    if (!user) [user] = await findUser(check.phone);   // created at the same moment by another request
+    if (!user) return c.json({ error: "Couldn't create your account. Please try again." }, 500);
+    created = true;
+  } else {
+    // Save the normalised number, mark it verified and fill an empty name.
+    await db.update(users).set({ phone: check.phone, phoneVerified: true, ...(!user.name && name.length >= 2 ? { name } : {}), updatedAt: new Date() })
+      .where(eq(users.id, user.id)).catch(() => {});
+  }
+  const session = await issueCustomerToken(c.env, db, user.id, tenantId, CUSTOMER_SESSION_DAYS_OTP);
+  return c.json({ ...session, created, customer: { name: user.name || name || null, phone: check.phone, email: user.email ?? null } }, created ? 201 : 200);
+});
 
 authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
   const body     = c.req.valid("json");
