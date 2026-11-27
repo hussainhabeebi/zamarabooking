@@ -1,7 +1,17 @@
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
 import { VISITOR_COOKIE, VISITOR_MAX_AGE, VISIT_DAY_COOKIE, isBot, isPrefetch, isUuid, istDay, optedOut, serverTracking } from "./app/lib/visitor";
+import { CUSTOMER_SIGN_IN_REQUIRED } from "./app/lib/features";
+import { SESSION_COOKIE, signInRedirect } from "./app/lib/login-gate";
 
 export function middleware(request: NextRequest, event?: NextFetchEvent) {
+  // Sign-in first (lib/login-gate.ts): page visits without a session go to the sign-in page.
+  if (CUSTOMER_SIGN_IN_REQUIRED && request.method === "GET") {
+    const { pathname, search } = request.nextUrl;
+    if (pathname === "/signup") return NextResponse.redirect(new URL(`/login${search}`, request.url));
+    const to = signInRedirect(pathname, search, Boolean(request.cookies.get(SESSION_COOKIE)?.value));
+    if (to) return NextResponse.redirect(new URL(to, request.url));
+  }
+
   const host = request.headers.get("host") ?? "";
   const slug = extractTenantSlug(host);
   const get = (n: string) => request.headers.get(n);

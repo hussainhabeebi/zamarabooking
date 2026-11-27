@@ -1,6 +1,7 @@
 // Customer account (mounted at /api/profile/account, customer JWT required)
 //   GET  /            profile
 //   PUT  /            update name / phone / WhatsApp opt-in
+//   PUT  /email       save the checkout email on an account without one
 //   POST /password    change password
 //
 // Support requests
@@ -12,7 +13,7 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { HTTPException } from "hono/http-exception";
 import { bookings, supportRequests, users } from "@zamrabooking/db/schema";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { Env, Variables } from "../types.js";
 import { pbkdf2HashPassword, verifyPassword } from "./auth.js";
 import { guestTrip } from "./trips.js";
@@ -58,6 +59,21 @@ customerAccountRoutes.put("/", zValidator("json", z.object({
     updatedAt: new Date(),
   }).where(eq(users.id, userId));
   return c.json({ ok: true });
+});
+
+// Saves the email given at checkout on an account that has none yet (mobile-number sign-in accounts).
+// An email already on the account is never replaced here.
+customerAccountRoutes.put("/email", zValidator("json", z.object({ email: z.string().trim().toLowerCase().email().max(200) })), async (c) => {
+  const userId = requireCustomer(c);
+  const db = c.get("db");
+  const { email } = c.req.valid("json");
+  const [me] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  if (me?.email) return c.json({ ok: true, saved: false });
+  const [taken] = await db.select({ id: users.id }).from(users)
+    .where(and(eq(users.tenantId, c.get("tenantId")), sql`lower(${users.email}) = ${email}`, ne(users.id, userId))).limit(1);
+  if (taken) return c.json({ ok: true, saved: false });
+  await db.update(users).set({ email, updatedAt: new Date() }).where(and(eq(users.id, userId), sql`${users.email} IS NULL`));
+  return c.json({ ok: true, saved: true });
 });
 
 customerAccountRoutes.post("/password", zValidator("json", z.object({

@@ -5,3 +5,9 @@ export const HOTELS_ENABLED = false;
 // Nothing changes on the server: balances stay as they are, and refunds of bookings already paid
 // from the wallet still go back to the wallet.
 export const WALLET_ENABLED = false;
+
+// Customer sign-in first (docs/customer-otp-login.md): every page of the customer website asks the visitor
+// to sign in with mobile number + SMS code, except the pages in lib/login-gate.ts. OFF until the SMS
+// provider is live — with no SMS nobody could sign in. Preview the new sign-in page at /login?new=1.
+export const CUSTOMER_SIGN_IN_REQUIRED = false;
+

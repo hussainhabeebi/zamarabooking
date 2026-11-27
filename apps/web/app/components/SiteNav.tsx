@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { API, apiCall, readCustomerToken } from "../lib/customer-api";
+import { API, ApiError, apiCall, readCustomerToken, signOut } from "../lib/customer-api";
 import { CURRENCY_EVENT, isPrefCurrency, readPrefCurrency, savePrefCurrency, syncAccountCurrency, type PrefCurrency } from "../lib/currency-pref";
 import { SHOWN_CURRENCIES } from "../lib/fx";
-import { HOTELS_ENABLED } from "../lib/features";
+import { CUSTOMER_SIGN_IN_REQUIRED, HOTELS_ENABLED } from "../lib/features";
+import { isOpenPath } from "../lib/login-gate";
 
 function flightSearchUrl() { return "/#flight-search"; }
 
@@ -46,8 +47,13 @@ export default function SiteNav() {
       try {
         const { account } = await apiCall<{ account: { name: string | null } }>("/api/profile/account");
         if (!cancelled && readCustomerToken() === token) setAccountName(account.name?.trim() ?? "");
-      } catch {
+      } catch (err) {
         if (!cancelled) setAccountName("");
+        // Sign-in first: a session that ended (e.g. signed in on another device) goes back to the sign-in page.
+        if (CUSTOMER_SIGN_IN_REQUIRED && err instanceof ApiError && err.status === 401 && !isOpenPath(window.location.pathname)) {
+          signOut();
+          window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        }
       }
     }
     void loadAccountName();

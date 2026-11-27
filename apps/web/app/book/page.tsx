@@ -1,7 +1,7 @@
 "use client";
 
 import { adsAttribution, track } from "../lib/tracking";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { SeatPicker, seatCss, type SegmentSeatMap } from "./SeatPicker";
 import { ScanDocument, type ScannedTraveller } from "../components/ScanDocument";
 import SocialSignIn from "./SocialSignIn";
@@ -452,8 +452,32 @@ export default function BookPage() {
     if (t) {
       setToken(t);
       fetchSavedPassengers(t);
+      void prefillContact(t);
     }
   }, []);
+
+  // Signed-in customer: mobile number and email come from the account (mobile-number sign-in accounts
+  // have no email yet; the one typed here is saved to the account when they book).
+  const accountEmailMissing = useRef(false);
+  async function prefillContact(t: string) {
+    try {
+      const res = await fetch(`${apiUrl}/api/profile/account`, { headers: { "x-tenant-slug": "zamra", Authorization: `Bearer ${t}` } });
+      if (!res.ok) return;
+      const { account } = await res.json() as { account?: { email?: string | null; phone?: string | null } };
+      if (account?.phone) setPhone((prev) => prev || account.phone!);
+      if (account?.email) setEmail((prev) => prev || account.email!);
+      accountEmailMissing.current = !account?.email;
+    } catch { /* checkout works without it */ }
+  }
+  function saveCheckoutEmail() {
+    const t = token || getToken();
+    if (!t || !accountEmailMissing.current || !email.trim()) return;
+    accountEmailMissing.current = false;
+    void fetch(`${apiUrl}/api/profile/account/email`, {
+      method: "PUT", headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra", Authorization: `Bearer ${t}` },
+      body: JSON.stringify({ email: email.trim() }),
+    }).catch(() => {});
+  }
 
   async function fetchSavedPassengers(t: string) {
     try {
@@ -822,6 +846,7 @@ export default function BookPage() {
     if (form && !form.reportValidity()) return;
     setSubmitting(true); setError("");
     try {
+      saveCheckoutEmail();
       const res = await fetch(`${apiUrl}/api/book`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -876,6 +901,7 @@ export default function BookPage() {
       return;
     }
     try {
+      saveCheckoutEmail();
       const res = await fetch(`${apiUrl}/api/book`, {
         method:  "POST",
         headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra", ...(token ? { Authorization: `Bearer ${token}` } : {}) },

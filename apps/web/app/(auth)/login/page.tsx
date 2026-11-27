@@ -1,6 +1,8 @@
 "use client";
 import { useState, useRef, useEffect, type FormEvent } from "react";
 import { PasswordInput } from "../PasswordInput";
+import SignInLanding from "./SignInLanding";
+import { CUSTOMER_SIGN_IN_REQUIRED } from "../../lib/features";
 
 type ChatMsg = {
   id: number;
@@ -21,7 +23,15 @@ function now() {
   return new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
 }
 
+// Sign-in first (CUSTOMER_SIGN_IN_REQUIRED): the colourful mobile-number sign-in page. While that is off,
+// the classic page below stays; /login?new=1 previews the new one.
 export default function LoginPage() {
+  const [landing, setLanding] = useState(CUSTOMER_SIGN_IN_REQUIRED);
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("new") === "1") setLanding(true); }, []);
+  return landing ? <SignInLanding emailForm={<DesktopLoginForm />} /> : <ClassicLogin />;
+}
+
+function ClassicLogin() {
 
   const [messages, setMessages] = useState<ChatMsg[]>([
     { id: 1, from: "bot", text: "Hi! 👋 Welcome to ZamraBooking.", time: now() },
