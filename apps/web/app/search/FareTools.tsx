@@ -5,7 +5,7 @@
 // link to the baggage checker.
 
 import { track } from "../lib/tracking";
-import { pushSupported, subscribeToPush } from "../lib/push";
+import { preparePush, pushHelp, subscribeToPush, type PushHelp } from "../lib/push";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { convertInr, type FxRates } from "../lib/fx";
 
@@ -92,8 +92,10 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
   useEffect(() => { if (cheapest) setTarget(String(Math.floor(toShown(cheapest) * 0.95))); }, [shownCurrency]); // eslint-disable-line react-hooks/exhaustive-deps
   const [contact, setContact] = useState("");
   const [push, setPush] = useState(false);
-  const [canPush, setCanPush] = useState(false);
-  useEffect(() => { setCanPush(pushSupported()); }, []);
+  const [help, setHelp] = useState<PushHelp>("none");
+  useEffect(() => { setHelp(pushHelp()); }, []);
+  useEffect(() => { if (open && help === "ready") preparePush(); }, [open, help]);
+  const canPush = help === "ready";
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
   const [error, setError] = useState("");
@@ -146,6 +148,18 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
           <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} style={{ width: "auto" }} /> Also notify me on this device (push notification)
         </label>
       )}
+      {help === "ios-add-to-home" && (
+        <details className="ft-ios">
+          <summary>📱 Get price-drop notifications on your iPhone</summary>
+          <ol>
+            <li>Tap the <b>Share</b> button <span aria-hidden="true">(□↑)</span> in Safari.</li>
+            <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+            <li>Open <b>ZamraBooking</b> from your Home Screen, search this route again and create the alert with <b>Also notify me on this device</b>.</li>
+          </ol>
+          <small>Needs iOS 16.4 or later. You can still get the alert by WhatsApp or email above.</small>
+        </details>
+      )}
+      {help === "ios-update" && <small>Notifications need iOS 16.4 or later. Update your iPhone to use them, or get the alert by WhatsApp or email.</small>}
       {contact.trim() && !contact.includes("@") && <small>By adding your number you agree to get price alerts on WhatsApp. Reply STOP anytime to end them.</small>}
       {error && <small className="ft-err" role="alert">{error}</small>}
       <div className="ft-row">
@@ -156,7 +170,11 @@ function PriceAlert({ origin, destination, date, currency, shownCurrency, cheape
   );
 }
 
-const css = `.fare-tools{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+const css = `.ft-ios{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;font-size:13px;color:#334155}
+.ft-ios summary{cursor:pointer;font-weight:700;color:#0D4B96}
+.ft-ios ol{margin:8px 0 6px;padding-left:20px;display:grid;gap:4px}
+.ft-ios small{color:#64748b}
+.fare-tools{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
 .ft-cal{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px}
 .ft-cal-head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:8px;font-size:14px}.ft-cal-head small{color:#64748b;font-size:11px}
 .ft-cal-strip{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
