@@ -9,3 +9,4 @@ export * from "./audit.js";
 export * from "./email.js";
 export * from "./analytics.js";
 export * from "./fares.js";
+export * from "./entries.js";

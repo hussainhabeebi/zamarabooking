@@ -20,6 +20,7 @@
 // GET /api/admin/analytics/fare-history/routes   routes + travel dates with history seen in the period
 // GET /api/admin/analytics/notifications         ?channel=whatsapp|email&status&category&page  ?format=csv
 // GET /api/admin/analytics/referrals             ?format=csv&list=referrers|referrals
+// GET /api/admin/analytics/sign-ins              ?page  ?format=csv   (website "enter with mobile number")
 // Common filters: from, to (YYYY-MM-DD, India time, ≤ 366 days), device, country, audience=guest|customer.
 
 import { Hono, type Context } from "hono";
@@ -30,6 +31,7 @@ import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import type { FareAlert } from "../../lib/fare-insights.js";
 import { REFERRAL_REWARD, referralReport } from "../../lib/referral.js";
 import { fareHistoryRoutes, readFareHistory } from "../../lib/fare-history.js";
+import { listEntries } from "../../lib/site-entries.js";
 import type { Env, Variables } from "../../types.js";
 import { loadAdminUser } from "../../lib/admin-access.js";
 import { getAnalyticsSettings, istDay, saveAnalyticsSettings } from "../../lib/search-analytics.js";
@@ -321,6 +323,28 @@ analyticsAdminRoutes.get("/notifications", async (c) => {
     ], rows, customers);
   }
   return c.json({ filters: f, channel, customers, page, summary, rows });
+});
+
+// Website sign-ins with name + mobile number (lib/site-entries.ts), last seen in the period (India days).
+// Names and numbers only for admins allowed to see customer details; masked otherwise.
+analyticsAdminRoutes.get("/sign-ins", async (c) => {
+  const f = filters(c);
+  const customers = await canSeeCustomers(c);
+  const csvWanted = wantsCsv(c);
+  const page = Math.max(1, Number(c.req.query("page")) || 1);
+  const size = csvWanted ? MAX_EXPORT_ROWS : 100;
+  const { rows, totals } = await listEntries(c.get("db"), f.tenantId, `${f.from}T00:00:00+05:30`, `${f.to}T23:59:59.999+05:30`, size + 1, csvWanted ? 0 : (page - 1) * size);
+  const shown = rows.slice(0, size).map((r) => ({
+    name: customers ? r.name : r.name.replace(/^(.).*$/, "$1•••"), phone: customers ? r.phone : maskPhone(r.phone),
+    entries: r.entries, firstSeenAt: r.firstSeenAt.toISOString(), lastSeenAt: r.lastSeenAt.toISOString(),
+  }));
+  if (csvWanted) {
+    return csv(c, "sign-ins", f, [
+      { key: "name", label: "Name" }, { key: "phone", label: "Mobile" }, { key: "entries", label: "Times signed in" },
+      { key: "firstSeenAt", label: "First sign-in (UTC)" }, { key: "lastSeenAt", label: "Last sign-in (UTC)" },
+    ], shown, customers);
+  }
+  return c.json({ filters: f, customers, totals, rows: shown, page, hasMore: rows.length > size });
 });
 
 analyticsAdminRoutes.get("/referrals", async (c) => {

@@ -12,6 +12,8 @@ const OPEN_FILES = ["/sw.js", "/manifest.json", "/robots.txt", "/sitemap.xml", "
 
 export const SIGN_IN_PATH = "/login";
 export const SESSION_COOKIE = "zamra_token";
+/** Set after "enter with name + mobile number" (no account): lets the visitor through the gate. */
+export const ENTRY_COOKIE = "zb_entry";
 export const SESSION_DAYS = 30;
 
 export function isOpenPath(pathname: string): boolean {

@@ -11,6 +11,7 @@ import { eq, and, sql, inArray } from "drizzle-orm";
 import type { Env, Variables } from "../types.js";
 import { socialAuthRoutes } from "./social-auth.js";
 import { checkOtp, normalizePhone, phoneVariants, requestOtp } from "../lib/customer-otp.js";
+import { recordEntry } from "../lib/site-entries.js";
 
 export const authRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 authRoutes.route("/social", socialAuthRoutes);
@@ -163,6 +164,16 @@ async function issueCustomerToken(env: Env, db: Variables["db"], userId: string,
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
   return { token, expiresIn: seconds, role: "CUSTOMER" as const };
 }
+
+// ── Enter the website with name + mobile number, no OTP (lib/site-entries.ts) ──────────
+// POST /api/auth/customer/enter  { name, phone }  → { ok, name, phone, returning }
+// Records the visitor for the client (Admin → Analytics → Sign-ins). Issues NO token: bookings, travellers
+// and wallet keep their own sign-in. 20 per IP per hour.
+authRoutes.post("/customer/enter", zValidator("json", z.object({ name: z.string().max(200), phone: z.string().trim().min(6).max(24) })), async (c) => {
+  const r = await recordEntry(c.env, c.get("db"), c.get("tenantId"), c.req.valid("json"), c.req.header("cf-connecting-ip") ?? "");
+  if (!r.ok) return c.json({ error: r.error }, r.status);
+  return c.json(r);
+});
 
 // ── Customer sign-in with mobile number + SMS code (lib/customer-otp.ts) ────────────
 // POST /api/auth/customer/otp/request  { phone }                → { ok, resendAfter, expiresIn }

@@ -1,10 +1,32 @@
-# Customer sign-in first (mobile number + SMS code)
+# Customer sign-in first (name + mobile number; SMS code ready for later)
+
+## Client decision (Nov 2026): name + mobile number, no OTP
+
+The client chose sign-in with **name + mobile number only** (no SMS, no DLT, no cost):
+`SIGN_IN_METHOD = "mobile"` in `apps/web/app/lib/features.ts`.
+
+- The sign-in page asks name + mobile number → **Continue** → the flight search (or the page they wanted).
+- `POST /api/auth/customer/enter` `{ name, phone }` saves the visitor in `site_entries` (D1 migration
+  `0005_site_entries.sql`; one row per number: latest name, times, first / last sign-in). 20 per IP per hour.
+- **It is not an account and gives no access to customer data.** The number is not verified, so My Trips,
+  saved travellers, wallet and checkout keep their own checks (email sign-in, e-ticket / booking links).
+  An `zb_entry` cookie (30 days) lets the visitor through the sign-in gate; name and number are remembered
+  on the device and the number is pre-filled at checkout.
+- Admin → Analytics → **Sign-ins**: people, new in period, total sign-ins, list with name / mobile / times /
+  first and last sign-in, CSV (names and numbers masked for staff without Bookings access).
+- "Have an account? Sign in with email" stays for existing accounts.
+
+The OTP flow below is built and kept for later (e.g. WhatsApp OTP once Meta is set up):
+set `SIGN_IN_METHOD = "otp"`.
+
+---
+
+# Mobile number + SMS code (kept for later)
 
 Client requirement (Nov 2026): the customer website opens on a sign-in page; customers sign in with
 name + mobile number and a one-time code by SMS; details are remembered; no header on the sign-in page.
 
-**Status:** built, **OFF**. It goes live only when the SMS provider is set up (MSG91 / 2Factor / … plus
-DLT registration), because with sign-in required and no SMS nobody could sign in.
+**Status:** built, not used (`SIGN_IN_METHOD = "mobile"`). Needs an SMS (or WhatsApp) OTP provider.
 
 ## What the customer sees
 
