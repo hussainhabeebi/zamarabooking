@@ -7,9 +7,9 @@ export const HOTELS_ENABLED = false;
 export const WALLET_ENABLED = false;
 
 // Customer sign-in first (docs/customer-otp-login.md): every page of the customer website asks the visitor
-// to sign in with mobile number + SMS code, except the pages in lib/login-gate.ts. OFF until the SMS
-// provider is live — with no SMS nobody could sign in. Preview the new sign-in page at /login?new=1.
-export const CUSTOMER_SIGN_IN_REQUIRED = false;
+// to sign in first (name + mobile number while SIGN_IN_METHOD is "mobile"), except the pages in
+// lib/login-gate.ts. ON since Nov 2026 (client's request). Set to false to open the site again.
+export const CUSTOMER_SIGN_IN_REQUIRED = true;
 // How the sign-in page signs visitors in (client's choice, Nov 2026):
 //   "mobile" — name + mobile number only, no code (a visitor record, not an account; POST /api/auth/customer/enter)
 //   "otp"    — mobile number + one-time code (needs an SMS or WhatsApp OTP provider; lib/sms.ts)
