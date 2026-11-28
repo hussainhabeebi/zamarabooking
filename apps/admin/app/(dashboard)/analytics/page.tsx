@@ -7,12 +7,13 @@ import { API, apiHeaders } from "../../../lib/api";
 import { adminApi } from "../../../lib/files";
 import { money, ui } from "../../../lib/ui";
 
-type Tab = "overview" | "sectors" | "airports" | "dates" | "searches" | "abandoned" | "revenue" | "fare-alerts" | "notifications" | "referrals";
+type Tab = "overview" | "sectors" | "airports" | "dates" | "searches" | "abandoned" | "revenue" | "fare-alerts" | "notifications" | "referrals" | "sign-ins";
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Overview" }, { key: "sectors", label: "Sectors" }, { key: "airports", label: "Airports" },
   { key: "dates", label: "Travel dates" }, { key: "searches", label: "Search history" },
   { key: "abandoned", label: "Abandoned checkouts" }, { key: "revenue", label: "Revenue" },
   { key: "fare-alerts", label: "Fare alerts" }, { key: "notifications", label: "Notifications" }, { key: "referrals", label: "Referrals" },
+  { key: "sign-ins", label: "Sign-ins" },
 ];
 const NOTIFY_COLOR: Record<string, string> = { SENT: "#60a5fa", DELIVERED: "#4ade80", READ: "#22c55e", FAILED: "#f87171", SKIPPED: "#fbbf24" };
 const NOTIFY_TYPES: Record<string, string> = {
@@ -80,7 +81,7 @@ export default function AnalyticsPage() {
       if (nStatus) q.set("status", nStatus);
       if (category) q.set("category", category);
     }
-    if (t === "searches" || t === "abandoned" || t === "notifications") q.set("page", String(page));
+    if (t === "searches" || t === "abandoned" || t === "notifications" || t === "sign-ins") q.set("page", String(page));
     return `/api/admin/analytics/${t === "abandoned" ? "abandoned-checkouts" : t}?${q}`;
   }, [query, interval, status, origin, destination, page, channel, nStatus, category]);
 
@@ -249,6 +250,19 @@ export default function AnalyticsPage() {
           </Section>
           <Section title="Referred friends (joined in period)" onCsv={() => download("referrals", { list: "referrals" })}>
             <Table rows={data.referrals} cols={[["Joined", (r) => when(r.appliedAt)], ["Friend", (r) => r.friend], ["Referred by", (r) => r.referrer], ["Code", (r) => r.code], ["First booking", (r) => (r.booked ? when(r.bookedAt) : "Not yet")], ["Booking", (r) => (r.bookingId ? <a href={`/bookings/${r.bookingId}`} style={{ color: "#93c5fd" }}>{String(r.bookingId).slice(0, 8)}</a> : "—")]]} />
+          </Section>
+        </>
+      )}
+      {data && tab === "sign-ins" && (
+        <>
+          <Kpis items={[["People signed in", data.totals.people], ["New in period", data.totals.newPeople], ["Sign-ins (total)", data.totals.entries]]} />
+          <Section title="Website sign-ins (name + mobile number)" onCsv={() => download("sign-ins")}
+            note={`Visitors who entered the website with their name and mobile number, last seen in this period. The number is not verified (no OTP) and this is not an account.${data.customers ? "" : " Names and numbers are masked (needs Bookings access)."}`}>
+            <Table rows={data.rows} cols={[
+              ["Name", (r) => r.name], ["Mobile", (r) => r.phone], ["Times", (r) => num(r.entries)],
+              ["First sign-in", (r) => when(r.firstSeenAt)], ["Last sign-in", (r) => when(r.lastSeenAt)],
+            ]} />
+            <Pager page={page} hasMore={data.hasMore} setPage={setPage} />
           </Section>
         </>
       )}

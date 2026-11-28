@@ -1,9 +1,11 @@
 "use client";
-// Sign-in first (docs/customer-otp-login.md): colourful landing with feature tiles and mobile number + SMS code
-// sign-in. No site header here (hidden by the .zb-signin rule below). New numbers create an account
-// (name asked once); the device remembers the name and number for next time; the session lasts 30 days.
+// Sign-in first (docs/customer-otp-login.md): colourful landing with feature tiles. SIGN_IN_METHOD "mobile":
+// name + mobile number only (visitor record, no account, 30-day entry cookie); "otp": mobile number + SMS code
+// (account, 30-day session). No site header here (hidden by the .zb-signin rule below). The device remembers
+// the name and number for next time.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { safeNext, SESSION_COOKIE, SESSION_DAYS } from "../../lib/login-gate";
+import { ENTRY_COOKIE, safeNext, SESSION_COOKIE, SESSION_DAYS } from "../../lib/login-gate";
+import { SIGN_IN_METHOD } from "../../lib/features";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "https://api.zamrabooking.com";
 const REMEMBER_KEY = "zb_signin";
@@ -80,6 +82,29 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
     } finally { setBusy(false); }
   }
 
+  // SIGN_IN_METHOD "mobile": name + mobile number only, no code. Records the visitor (no account);
+  // a 30-day cookie lets them through the sign-in gate.
+  async function enter(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (name.trim().length < 2) { setAskName(true); setError("Please enter your name."); return; }
+    if (mobile.replace(/\D/g, "").length < 7) { setError("Enter your mobile number."); return; }
+    setBusy(true);
+    try {
+      const res = await fetch(`${API}/api/auth/customer/enter`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra" },
+        body: JSON.stringify({ name: name.trim(), phone }),
+      });
+      const d = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; name?: string };
+      if (!res.ok || !d.ok) { setError(d.error ?? "Couldn't continue. Please try again."); return; }
+      document.cookie = `${ENTRY_COOKIE}=1; Path=/; SameSite=Lax; Secure; Max-Age=${SESSION_DAYS * 86400}`;
+      try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ name: d.name || name.trim(), country, mobile: mobile.replace(/\D/g, "") })); } catch {}
+      window.location.assign(next);
+    } catch {
+      setError("Connection error. Please try again.");
+    } finally { setBusy(false); }
+  }
+
   async function verify(e: FormEvent) {
     e.preventDefault();
     setError("");
@@ -125,7 +150,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
         <section className="zb-card" aria-label="Sign in">
           <h2>{step === "code" ? "Enter your code" : askName ? "Welcome to ZamraBooking" : `Welcome back${name ? `, ${name.split(" ")[0]}` : ""}`}</h2>
           <p className="zb-sub">
-            {step === "code" ? <>We sent a 6-digit code by SMS to <b>{country} {mobile}</b>.</> : "Sign in with your mobile number to search and book."}
+            {step === "code" ? <>We sent a 6-digit code by SMS to <b>{country} {mobile}</b>.</> : SIGN_IN_METHOD === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with your mobile number to search and book."}
           </p>
           {goingTo && step === "phone" && <p className="zb-going">Sign in to continue to <b>{goingTo}</b></p>}
           {error && <p className="zb-err" role="alert">{error}</p>}
@@ -136,7 +161,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
               <button type="button" className="zb-link" onClick={() => setUseEmail(false)}>← Sign in with mobile number</button>
             </>
           ) : step === "phone" ? (
-            <form onSubmit={sendCode} className="zb-form">
+            <form onSubmit={SIGN_IN_METHOD === "mobile" ? enter : sendCode} className="zb-form">
               {askName && (
                 <label>Your name
                   <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="As on your ID" />
@@ -152,8 +177,17 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
                 </span>
               </label>
               {!askName && <button type="button" className="zb-link small" onClick={() => setAskName(true)}>Not {name.split(" ")[0]}? Use another name</button>}
-              <button type="submit" className="zb-btn" disabled={busy || wait > 0}>{busy ? "Sending…" : wait > 0 ? `Send code (${wait}s)` : "Send OTP"}</button>
-              <small className="zb-note">We&apos;ll send a one-time code by SMS. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</small>
+              {SIGN_IN_METHOD === "mobile" ? (
+                <>
+                  <button type="submit" className="zb-btn" disabled={busy}>{busy ? "Please wait…" : "Continue"}</button>
+                  <small className="zb-note">We keep your name and number to help with your searches and bookings. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</small>
+                </>
+              ) : (
+                <>
+                  <button type="submit" className="zb-btn" disabled={busy || wait > 0}>{busy ? "Sending…" : wait > 0 ? `Send code (${wait}s)` : "Send OTP"}</button>
+                  <small className="zb-note">We&apos;ll send a one-time code by SMS. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</small>
+                </>
+              )}
             </form>
           ) : (
             <form onSubmit={verify} className="zb-form">
@@ -169,7 +203,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
             </form>
           )}
 
-          {!useEmail && <button type="button" className="zb-link email" onClick={() => setUseEmail(true)}>Have an email account? Sign in with email</button>}
+          {!useEmail && <button type="button" className="zb-link email" onClick={() => setUseEmail(true)}>Have an account? Sign in with email</button>}
         </section>
       </main>
     </div>

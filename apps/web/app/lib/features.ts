@@ -10,4 +10,8 @@ export const WALLET_ENABLED = false;
 // to sign in with mobile number + SMS code, except the pages in lib/login-gate.ts. OFF until the SMS
 // provider is live — with no SMS nobody could sign in. Preview the new sign-in page at /login?new=1.
 export const CUSTOMER_SIGN_IN_REQUIRED = false;
+// How the sign-in page signs visitors in (client's choice, Nov 2026):
+//   "mobile" — name + mobile number only, no code (a visitor record, not an account; POST /api/auth/customer/enter)
+//   "otp"    — mobile number + one-time code (needs an SMS or WhatsApp OTP provider; lib/sms.ts)
+export const SIGN_IN_METHOD: "mobile" | "otp" = "mobile";
 

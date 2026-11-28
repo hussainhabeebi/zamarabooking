@@ -453,6 +453,12 @@ export default function BookPage() {
       setToken(t);
       fetchSavedPassengers(t);
       void prefillContact(t);
+    } else {
+      // Entered with name + mobile number on the sign-in page: that number is the contact number.
+      try {
+        const r = JSON.parse(localStorage.getItem("zb_signin") ?? "{}") as { country?: string; mobile?: string };
+        if (r.mobile) setPhone((prev) => prev || `${r.country ?? "+91"}${r.mobile}`);
+      } catch { /* no saved details */ }
     }
   }, []);
 
