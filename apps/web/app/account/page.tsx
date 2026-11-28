@@ -2,6 +2,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { apiCall, readCustomerToken, signOut } from "../lib/customer-api";
 import ReferralCard from "./ReferralCard";
+import { CUSTOMER_SIGN_IN_REQUIRED } from "../lib/features";
+import { emailSignInHref } from "../lib/login-gate";
 
 interface Account { name: string | null; email: string | null; phone: string | null; whatsappOptIn: boolean; hasPassword: boolean; socialProvider: string | null }
 interface SavedPax { id: string; firstName: string; lastName: string; dob: string | null; nationality: string | null; passportNumber: string | null }
@@ -54,8 +56,10 @@ export default function AccountPage() {
           <img className="account-entry-logo" src="/logo.png" alt="" width="60" height="60" />
           <p className="account-entry-eyebrow">WELCOME TO ZAMRABOOKING</p>
           <h1 id="account-entry-title">Your ZamraBooking account</h1>
-          <p className="account-entry-intro">Manage your bookings, saved travellers and travel details in one place.</p>
-          <div className="account-entry-actions"><a href="/login?next=/account" className="account-entry-primary">Sign in</a><a href="/signup?next=/account" className="account-entry-secondary">Create account</a></div>
+          <p className="account-entry-intro">{CUSTOMER_SIGN_IN_REQUIRED ? "Find a booking with your PNR and email, or sign in with email if you have an account." : "Manage your bookings, saved travellers and travel details in one place."}</p>
+          {CUSTOMER_SIGN_IN_REQUIRED
+            ? <div className="account-entry-actions"><a href="/trips/find" className="account-entry-primary">Find my booking</a><a href={emailSignInHref("/account")} className="account-entry-secondary">Sign in with email</a></div>
+            : <div className="account-entry-actions"><a href="/login?next=/account" className="account-entry-primary">Sign in</a><a href="/signup?next=/account" className="account-entry-secondary">Create account</a></div>}
           <div className="account-entry-benefits" aria-label="Your account can help you">
             <span>Manage your trips</span>
             <span>Save traveller details</span>

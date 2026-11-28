@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { apiCall, inr, readCustomerToken, statusLabel } from "../lib/customer-api";
 import styles from "./trips.module.css";
+import { CUSTOMER_SIGN_IN_REQUIRED } from "../lib/features";
+import { emailSignInHref } from "../lib/login-gate";
 
 interface TripRow {
   id: string; status: string; pnr: string | null; origin: string; destination: string;
@@ -61,6 +63,16 @@ export default function TripsPage() {
       <div className={styles.heroContent}><h1>My Trips</h1><p>Manage your bookings and travel details</p></div>
     </header>
     {signedIn === null || (loading && signedIn) ? <div className={styles.message} role="status">Loading your bookings…</div>
+      : !signedIn && CUSTOMER_SIGN_IN_REQUIRED ? <section className={styles.message}>
+        {/* Name + mobile sign-in is not an account, so bookings are found by PNR + email
+            (showing them by mobile number alone would let anyone see someone else's trip). */}
+        <h2>Find your booking</h2><p>Enter your PNR and email to see your trip, e-ticket and payment status.</p>
+        <div className={styles.actions}>
+          <a className={styles.primaryAction} href="/trips/find">Find my booking</a>
+          <a className={styles.secondaryAction} href={emailSignInHref("/trips")}>Sign in with email</a>
+        </div>
+        <p className={styles.guest}>Have an email account? Sign in to see all your bookings in one place.</p>
+      </section>
       : !signedIn ? <section className={styles.message}>
         <h2>Sign in to see your trips</h2><p>Bookings made with your account will appear here.</p>
         <div className={styles.actions}>
