@@ -43,7 +43,9 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
   const codeRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setNext(safeNext(new URLSearchParams(window.location.search).get("next")));
+    const q = new URLSearchParams(window.location.search);
+    setNext(safeNext(q.get("next")));
+    if (q.get("email") === "1") setUseEmail(true);   // "Sign in with email" links from My Trips / Account
     const r = readRemembered();
     if (r.name) { setName(r.name); setAskName(false); }
     if (r.country) setCountry(r.country);
@@ -150,7 +152,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
         <section className="zb-card" aria-label="Sign in">
           <h2>{step === "code" ? "Enter your code" : askName ? "Welcome to ZamraBooking" : `Welcome back${name ? `, ${name.split(" ")[0]}` : ""}`}</h2>
           <p className="zb-sub">
-            {step === "code" ? <>We sent a 6-digit code by SMS to <b>{country} {mobile}</b>.</> : SIGN_IN_METHOD === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with your mobile number to search and book."}
+            {useEmail ? "Sign in with the email and password of your account." : step === "code" ? <>We sent a 6-digit code by SMS to <b>{country} {mobile}</b>.</> : SIGN_IN_METHOD === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with your mobile number to search and book."}
           </p>
           {goingTo && step === "phone" && <p className="zb-going">Sign in to continue to <b>{goingTo}</b></p>}
           {error && <p className="zb-err" role="alert">{error}</p>}

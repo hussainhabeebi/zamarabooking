@@ -29,6 +29,11 @@ export function signInRedirect(pathname: string, search: string, hasSession: boo
   return next === "/" ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`;
 }
 
+/** The sign-in page opened straight at the email form (for customers who have an email account). */
+export function emailSignInHref(next: string): string {
+  return `${SIGN_IN_PATH}?email=1&next=${encodeURIComponent(next)}`;
+}
+
 /** A safe in-site path to go to after signing in (never another site). */
 export function safeNext(next: string | null | undefined): string {
   return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login") ? next : "/";
