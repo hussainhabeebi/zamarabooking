@@ -32,7 +32,7 @@ before(async () => {
   await pg.query(`INSERT INTO users (id, tenant_id, email, name, phone, role) VALUES ('u-old', $1, 'old@example.com', 'Old Customer', '9847012345', 'CUSTOMER')`, [T]);
   await pg.query(`INSERT INTO users (id, tenant_id, email, name, phone, role) VALUES ('u-agent', $1, 'agent@example.com', 'Agent', '+919800000001', 'AGENT_ADMIN')`, [T]);
 });
-beforeEach(() => { env = { SESSIONS_KV: memoryKv(), JWT_SECRET: "test-secret", ENVIRONMENT: "test", SMS_PROVIDER: "test" }; });
+beforeEach(() => { env = { SESSIONS_KV: memoryKv(), TENANT_CACHE_KV: memoryKv(), JWT_SECRET: "test-secret", ENVIRONMENT: "test", SMS_PROVIDER: "test" }; });
 
 test("phone numbers: Indian 10-digit, 0 / 91 prefixes and international numbers", () => {
   assert.equal(normalizePhone("98466 06766"), "+919846606766");
@@ -45,10 +45,10 @@ test("phone numbers: Indian 10-digit, 0 / 91 prefixes and international numbers"
   assert.ok(phoneVariants("+919846606766").includes("9846606766"));
 });
 
-test("new customer: code by SMS, name required, account created, 30-day session", async () => {
+test("new customer: code by SMS, name required, account created, 365-day session", async () => {
   const r = await post("/customer/otp/request", { phone: "98466 06766" });
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { ok: true, resendAfter: 30, expiresIn: 600 });
+  assert.deepEqual(await r.json(), { ok: true, resendAfter: 30, expiresIn: 600, channel: "sms" });
   assert.equal(testOutbox.at(-1)!.to, "+919846606766");
   const code = lastCode();
   // No name: refused BEFORE the code is used, so the same code still works.
@@ -59,11 +59,11 @@ test("new customer: code by SMS, name required, account created, 30-day session"
   assert.equal(v.status, 201);
   const d = await v.json() as any;
   assert.equal(d.created, true);
-  assert.equal(d.expiresIn, 30 * 86400);
+  assert.equal(d.expiresIn, 365 * 86400);
   assert.deepEqual(d.customer, { name: "Fathima K", phone: "+919846606766", email: null });
   const { payload } = await jwtVerify(d.token, new TextEncoder().encode("test-secret"));
   assert.equal(payload.scope, "customer-profile");
-  assert.ok(Number(payload.exp) - Number(payload.iat) === 30 * 86400);
+  assert.ok(Number(payload.exp) - Number(payload.iat) === 365 * 86400);
   const [u] = (await pg.query(`SELECT name, phone, role, phone_verified FROM users WHERE phone = '+919846606766'`)).rows;
   assert.deepEqual({ ...u, phone_verified: Boolean(u.phone_verified) }, { name: "Fathima K", phone: "+919846606766", role: "CUSTOMER", phone_verified: true });
   // The code works once only.
@@ -134,4 +134,61 @@ test("codes are stored only as a hash", async () => {
   const code = lastCode();
   const stored = [...env.SESSIONS_KV.store.values()].join(" ");
   assert.ok(!stored.includes(code));
+});
+
+test("no SMS provider but WhatsApp Cloud API connected: code by WhatsApp template zamra_otp", async () => {
+  env = { ...env, ENVIRONMENT: "production", SMS_PROVIDER: undefined };
+  await env.TENANT_CACHE_KV.put(`admin_settings:${T}:whatsapp`, JSON.stringify({ enabled: true, provider: "WABA_DIRECT", cloud: { accessToken: "tok", phoneNumberId: "555" } }));
+  const real = globalThis.fetch;
+  const sent: any[] = [];
+  globalThis.fetch = (async (url: string, init: any) => { sent.push({ url, body: JSON.parse(init.body) }); return Response.json({ messages: [{ id: "wamid.1" }] }); }) as any;
+  try {
+    const r = await post("/customer/otp/request", { phone: "9846600010" });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json() as any).channel, "whatsapp");
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].url, /\/555\/messages$/);
+    assert.equal(sent[0].body.to, "919846600010");
+    assert.equal(sent[0].body.template.name, "zamra_otp");
+    const code = JSON.stringify(sent[0].body.template.components).match(/"(\d{6})"/)![1];
+    const v = await post("/customer/otp/verify", { phone: "9846600010", code, name: "Wa Customer" });
+    assert.equal(v.status, 201);
+    // WhatsApp refused: no code stored, the customer is told to try again.
+    globalThis.fetch = (async () => Response.json({ error: { code: 131026, message: "Receiver incapable" } }, { status: 400 })) as any;
+    const bad = await post("/customer/otp/request", { phone: "9846600011" });
+    assert.equal(bad.status, 502);
+    assert.ok(![...env.SESSIONS_KV.store.keys()].some((k: string) => k.startsWith(`cotp:${T}:+919846600011`)));
+  } finally { globalThis.fetch = real; }
+});
+
+test("sessions: several devices stay signed in; sign out ends only that device; password-reset style replace ends all", async () => {
+  const { saveCustomerSession, customerSessionValid, endCustomerSession, MAX_CUSTOMER_DEVICES } = await import("../src/lib/customer-session.js");
+  const signIn = async () => {
+    await post("/customer/otp/request", { phone: "9846600020" });
+    const d = await (await post("/customer/otp/verify", { phone: "9846600020", code: lastCode(), name: "Multi Device" })).json() as any;
+    const { payload } = await jwtVerify(d.token, new TextEncoder().encode("test-secret"));
+    return { token: d.token as string, userId: payload.userId as string, sessionId: payload.sessionId as string };
+  };
+  const phone = await signIn();
+  env.SESSIONS_KV.store.forEach((_v: string, k: string) => { if (k.startsWith("cotp")) env.SESSIONS_KV.store.delete(k); });
+  const laptop = await signIn();
+  const rec = () => env.SESSIONS_KV.get(`session:${phone.userId}`, "json");
+  assert.ok(customerSessionValid(await rec(), phone.sessionId), "first device still signed in");
+  assert.ok(customerSessionValid(await rec(), laptop.sessionId));
+  // Sign out on the laptop only.
+  await app().request("/a/logout", { method: "POST", headers: { Authorization: `Bearer ${laptop.token}` } }, env);
+  assert.ok(customerSessionValid(await rec(), phone.sessionId));
+  assert.ok(!customerSessionValid(await rec(), laptop.sessionId));
+  // At most MAX_CUSTOMER_DEVICES: the oldest is dropped.
+  for (let i = 0; i < MAX_CUSTOMER_DEVICES; i++) await saveCustomerSession(env.SESSIONS_KV, phone.userId, T, `extra-${i}`, 3600);
+  assert.ok(!customerSessionValid(await rec(), phone.sessionId));
+  // Replace (password reset): only the new device.
+  await saveCustomerSession(env.SESSIONS_KV, phone.userId, T, "after-reset", 3600, { replaceOthers: true });
+  assert.ok(!customerSessionValid(await rec(), "extra-4"));
+  assert.ok(customerSessionValid(await rec(), "after-reset"));
+  // Expired entries don't count; a record from before device lists still works.
+  assert.ok(!customerSessionValid({ sessions: [{ id: "x", exp: Date.now() - 1 }] }, "x"));
+  assert.ok(customerSessionValid({ sessionId: "legacy" }, "legacy"));
+  await endCustomerSession(env.SESSIONS_KV, phone.userId, "after-reset");
+  assert.equal(await rec(), null);
 });

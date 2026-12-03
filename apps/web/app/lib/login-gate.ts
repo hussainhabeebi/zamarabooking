@@ -5,7 +5,7 @@
 const OPEN_PREFIXES = [
   "/login", "/forgot-password", "/reset-password",
   "/privacy", "/terms", "/refund-policy", "/shipping-policy", "/contact", "/about",
-  "/pay", "/checkout", "/trips", "/admin",
+  "/pay", "/checkout", "/trips", "/visa/status", "/admin",
   "/api/", "/_next/", "/.well-known/",
 ];
 const OPEN_FILES = ["/sw.js", "/manifest.json", "/robots.txt", "/sitemap.xml", "/favicon.ico", "/icon.png", "/apple-icon.png"];
@@ -14,7 +14,8 @@ export const SIGN_IN_PATH = "/login";
 export const SESSION_COOKIE = "zamra_token";
 /** Set after "enter with name + mobile number" (no account): lets the visitor through the gate. */
 export const ENTRY_COOKIE = "zb_entry";
-export const SESSION_DAYS = 30;
+// Once signed in, a device stays signed in (the API session also lasts a year).
+export const SESSION_DAYS = 365;
 
 export function isOpenPath(pathname: string): boolean {
   if (OPEN_FILES.includes(pathname)) return true;

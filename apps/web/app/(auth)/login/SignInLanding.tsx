@@ -1,7 +1,7 @@
 "use client";
 // Sign-in first (docs/customer-otp-login.md): colourful landing with feature tiles. SIGN_IN_METHOD "mobile":
-// name + mobile number only (visitor record, no account, 30-day entry cookie); "otp": mobile number + SMS code
-// (account, 30-day session). No site header here (hidden by the .zb-signin rule below). The device remembers
+// name + mobile number only (visitor record, no account, entry cookie); "otp": mobile number + one-time code by
+// SMS or WhatsApp (account; the device stays signed in for a year). /login?new=1&otp=1 previews the code sign-in. No site header here (hidden by the .zb-signin rule below). The device remembers
 // the name and number for next time.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ENTRY_COOKIE, safeNext, SESSION_COOKIE, SESSION_DAYS } from "../../lib/login-gate";
@@ -39,6 +39,8 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
   const [error, setError] = useState("");
   const [wait, setWait] = useState(0);
   const [useEmail, setUseEmail] = useState(false);
+  const [method, setMethod] = useState<"mobile" | "otp">(SIGN_IN_METHOD);
+  const [channel, setChannel] = useState<"sms" | "whatsapp">("whatsapp");
   const mobileRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
 
@@ -46,6 +48,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
     const q = new URLSearchParams(window.location.search);
     setNext(safeNext(q.get("next")));
     if (q.get("email") === "1") setUseEmail(true);   // "Sign in with email" links from My Trips / Account
+    if (q.get("otp") === "1") setMethod("otp");      // test the code sign-in before switching it on
     const r = readRemembered();
     if (r.name) { setName(r.name); setAskName(false); }
     if (r.country) setCountry(r.country);
@@ -76,8 +79,9 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
       const res = await fetch(`${API}/api/auth/customer/otp/request`, {
         method: "POST", headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra" }, body: JSON.stringify({ phone }),
       });
-      const d = await res.json().catch(() => ({})) as { error?: string; resendAfter?: number; retryAfter?: number };
+      const d = await res.json().catch(() => ({})) as { error?: string; resendAfter?: number; retryAfter?: number; channel?: "sms" | "whatsapp" };
       if (!res.ok) { setError(d.error ?? "Couldn't send the code. Please try again."); if (d.retryAfter) setWait(d.retryAfter); return; }
+      setChannel(d.channel === "sms" ? "sms" : "whatsapp");
       setStep("code"); setCode(""); setWait(d.resendAfter ?? 30);
     } catch {
       setError("Connection error. Please try again.");
@@ -117,10 +121,10 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
         method: "POST", headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra" },
         body: JSON.stringify({ phone, code, ...(name.trim() ? { name: name.trim() } : {}) }),
       });
-      const d = await res.json().catch(() => ({})) as { token?: string; error?: string; needName?: boolean; customer?: { name?: string | null } };
+      const d = await res.json().catch(() => ({})) as { token?: string; expiresIn?: number; error?: string; needName?: boolean; customer?: { name?: string | null } };
       if (d.needName) { setAskName(true); setStep("phone"); setError("Please enter your name, then confirm the code."); return; }
       if (!res.ok || !d.token) { setError(d.error ?? "Couldn't sign you in. Please try again."); return; }
-      document.cookie = `${SESSION_COOKIE}=${d.token}; Path=/; SameSite=Lax; Secure; Max-Age=${SESSION_DAYS * 86400}`;
+      document.cookie = `${SESSION_COOKIE}=${d.token}; Path=/; SameSite=Lax; Secure; Max-Age=${d.expiresIn ?? SESSION_DAYS * 86400}`;
       try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ name: d.customer?.name || name.trim(), country, mobile: mobile.replace(/\D/g, "") })); } catch {}
       window.location.assign(next);
     } catch {
@@ -152,7 +156,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
         <section className="zb-card" aria-label="Sign in">
           <h2>{step === "code" ? "Enter your code" : askName ? "Welcome to ZamraBooking" : `Welcome back${name ? `, ${name.split(" ")[0]}` : ""}`}</h2>
           <p className="zb-sub">
-            {useEmail ? "Sign in with the email and password of your account." : step === "code" ? <>We sent a 6-digit code by SMS to <b>{country} {mobile}</b>.</> : SIGN_IN_METHOD === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with your mobile number to search and book."}
+            {useEmail ? "Sign in with the email and password of your account." : step === "code" ? <>We sent a 6-digit code {channel === "sms" ? "by SMS" : "on WhatsApp"} to <b>{country} {mobile}</b>.</> : method === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with your mobile number to search and book."}
           </p>
           {goingTo && step === "phone" && <p className="zb-going">Sign in to continue to <b>{goingTo}</b></p>}
           {error && <p className="zb-err" role="alert">{error}</p>}
@@ -163,7 +167,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
               <button type="button" className="zb-link" onClick={() => setUseEmail(false)}>← Sign in with mobile number</button>
             </>
           ) : step === "phone" ? (
-            <form onSubmit={SIGN_IN_METHOD === "mobile" ? enter : sendCode} className="zb-form">
+            <form onSubmit={method === "mobile" ? enter : sendCode} className="zb-form">
               {askName && (
                 <label>Your name
                   <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="As on your ID" />
@@ -179,7 +183,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
                 </span>
               </label>
               {!askName && <button type="button" className="zb-link small" onClick={() => setAskName(true)}>Not {name.split(" ")[0]}? Use another name</button>}
-              {SIGN_IN_METHOD === "mobile" ? (
+              {method === "mobile" ? (
                 <>
                   <button type="submit" className="zb-btn" disabled={busy}>{busy ? "Please wait…" : "Continue"}</button>
                   <small className="zb-note">We keep your name and number to help with your searches and bookings. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</small>
@@ -187,7 +191,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
               ) : (
                 <>
                   <button type="submit" className="zb-btn" disabled={busy || wait > 0}>{busy ? "Sending…" : wait > 0 ? `Send code (${wait}s)` : "Send OTP"}</button>
-                  <small className="zb-note">We&apos;ll send a one-time code by SMS. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</small>
+                  <small className="zb-note">We&apos;ll send a one-time code on WhatsApp. You stay signed in on this device. By continuing you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</small>
                 </>
               )}
             </form>

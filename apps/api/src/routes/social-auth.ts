@@ -7,6 +7,7 @@ import { and, eq, gt, lt } from "drizzle-orm";
 import { users, socialAuthChallenges } from "@zamrabooking/db/schema";
 import { hashProof, verifySocialIdentity, type SocialProvider } from "../lib/social-identity.js";
 import type { Env, Variables } from "../types.js";
+import { saveCustomerSession } from "../lib/customer-session.js";
 
 export const socialAuthRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 const providerSchema = z.enum(["google", "apple"]);
@@ -115,7 +116,7 @@ socialAuthRoutes.post("/complete", zValidator("json", z.object({
   const token = await new SignJWT({ userId: user.id, tenantId, role: "CUSTOMER", scope: "customer-profile", sessionId })
     .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("24h")
     .sign(new TextEncoder().encode(c.env.JWT_SECRET));
-  await c.env.SESSIONS_KV.put(`session:${user.id}`, JSON.stringify({ userId: user.id, tenantId, role: "CUSTOMER", sessionId }), { expirationTtl: 86400 });
+  await saveCustomerSession(c.env.SESSIONS_KV, user.id, tenantId, sessionId, 86400);
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   return c.json({ token, expiresIn: 86400, customer: { name: user.name, email: user.email } });
 });

@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { jwtVerify, type JWTPayload } from "jose";
 import type { Env, Variables } from "../types.js";
 import { verifyToken } from "../routes/checkout.js";
+import { customerSessionValid, type CustomerSessionRecord } from "../lib/customer-session.js";
 
 const BEARER_PREFIX = "Bearer ";
 const API_KEY_PREFIX = "pmsk_";
@@ -65,8 +66,8 @@ async function verifyJWT(c: Parameters<MiddlewareHandler>[0], token: string, nex
       throw new HTTPException(403, { message: "Customer token cannot access this operation" });
     }
     if (payload.scope === "customer-profile") {
-      const session = await c.env.SESSIONS_KV.get(`session:${payload.userId}`, "json") as { sessionId?: string; tenantId?: string } | null;
-      if (!payload.sessionId || session?.sessionId !== payload.sessionId || session?.tenantId !== resolvedTenantId) {
+      const session = await c.env.SESSIONS_KV.get(`session:${payload.userId}`, "json") as CustomerSessionRecord | null;
+      if (!customerSessionValid(session, payload.sessionId as string | undefined) || session?.tenantId !== resolvedTenantId) {
         throw new HTTPException(401, { message: "Customer session has ended. Please sign in again." });
       }
     }

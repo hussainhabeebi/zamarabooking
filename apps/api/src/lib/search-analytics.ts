@@ -20,6 +20,7 @@ import { searchEvents, siteVisits } from "@zamrabooking/db/schema";
 import { NOW } from "@zamrabooking/db";
 import type { Env } from "../types.js";
 import { cheapestPerAdult } from "./fare-insights.js";
+import { customerSessionValid, type CustomerSessionRecord } from "./customer-session.js";
 
 type Db = any;
 
@@ -171,8 +172,8 @@ export async function customerFromToken(env: Pick<Env, "JWT_SECRET" | "SESSIONS_
   try {
     const { payload } = await jwtVerify(token, new TextEncoder().encode(env.JWT_SECRET)) as { payload: { userId?: string; tenantId?: string; role?: string; sessionId?: string } };
     if (payload.role !== "CUSTOMER" || payload.tenantId !== tenantId || !payload.userId || !payload.sessionId) return null;
-    const session = await env.SESSIONS_KV.get(`session:${payload.userId}`, "json") as { sessionId?: string } | null;
-    return session?.sessionId === payload.sessionId ? payload.userId : null;
+    const session = await env.SESSIONS_KV.get(`session:${payload.userId}`, "json") as CustomerSessionRecord | null;
+    return customerSessionValid(session, payload.sessionId) ? payload.userId : null;
   } catch {
     return null;
   }
