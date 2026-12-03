@@ -10,7 +10,7 @@ const quickLinks = [
 ];
 const services = [
   ["Flight booking", "/#flight-search"], ...(HOTELS_ENABLED ? [["Hotels", "/hotels"]] : []),
-  ["Travel assistance", "/travel-check"],
+  ["Visa services", "/visa"], ["Travel assistance", "/travel-check"],
   ["My account", "/account"], ["Register your agency", `${PORTAL_URL}/register`],
 ];
 

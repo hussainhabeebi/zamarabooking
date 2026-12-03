@@ -86,6 +86,8 @@ export default function SiteNav() {
     ? "flights"
     : pathname === "/group-fares" || pathname.startsWith("/group-fares/")
       ? "group-fares"
+    : pathname === "/visa" || pathname.startsWith("/visa/")
+      ? "visa"
     : pathname === "/hotels" || pathname.startsWith("/hotels/")
       ? "hotels"
       : pathname === "/insurance" || pathname.startsWith("/insurance/")
@@ -125,6 +127,7 @@ export default function SiteNav() {
     ...shown.filter(({ key }) => key === "hotels"),
     // Phones have no header links: Group fares is in this menu there (site-shell.css).
     ...(showGroupFares ? [groupFaresItem] : []),
+    { key: "visa", label: "Visa services", href: "/visa" },
     { key: "assistance", label: "Travel assistance", href: "/travel-check" },
     { key: "agents", label: "Agent Portal", href: `${portalUrl}/login` },
     { key: "register", label: "Register your agency", href: `${portalUrl}/register` },

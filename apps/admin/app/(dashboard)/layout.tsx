@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { href: "/leadvyne-agencies", label: "Leadvyne agencies", icon: "💬" },
   { href: "/agent-requests", label: "Agent requests", icon: "📨" },
   { href: "/wallet-recharges", label: "Wallet recharges", icon: "🏦" },
+  { href: "/visa",         label: "Visa",          icon: "🛂" },
   { href: "/agent-program", label: "Agent programme", icon: "🏅" },
   { href: "/suppliers",    label: "Suppliers",     icon: "🔌" },
   { href: "/manual-fares", label: "Manual fares",  icon: "🗂️" },
@@ -35,7 +36,7 @@ const SECTION_OF: Record<string, string> = {
   "/agents": "agents", "/leadvyne-agencies": "agents",
   "/agent-requests": "agent_requests", "/wallet-recharges": "wallet_recharges",
   "/customer-wallets": "customer_wallets", "/support": "support", "/finance": "finance", "/supplier-logs": "logs",
-  "/manual-fares": "manual_fares", "/analytics": "analytics",
+  "/manual-fares": "manual_fares", "/analytics": "analytics", "/visa": "visa",
 };
 type AdminMe = { user: { name: string | null; email: string | null }; role: string; roleLabel: string; fullAccess: boolean; sections: string[]; canManageUsers: boolean };
 
