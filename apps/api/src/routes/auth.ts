@@ -10,7 +10,9 @@ import { users, userSessions } from "@zamrabooking/db/schema";
 import { eq, and, sql, inArray } from "drizzle-orm";
 import type { Env, Variables } from "../types.js";
 import { socialAuthRoutes } from "./social-auth.js";
-import { checkOtp, normalizePhone, phoneVariants, requestOtp } from "../lib/customer-otp.js";
+import { checkOtp, normalizePhone, phoneVariants, requestOtp, smsOtpSender } from "../lib/customer-otp.js";
+import { whatsappOtpSender } from "../lib/otp-whatsapp.js";
+import { endCustomerSession, saveCustomerSession } from "../lib/customer-session.js";
 import { recordEntry } from "../lib/site-entries.js";
 
 export const authRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -149,18 +151,19 @@ authRoutes.post("/customer/reset/:token", zValidator("json", z.object({ password
     .returning({ id: users.id, email: users.email });
   if (!u) throw new HTTPException(404, { message: "This account is no longer active." });
   // Signs out other devices (customer sessions are checked on every request) and signs in here.
-  return c.json({ ...(await issueCustomerToken(c.env, db, u.id, t.tenantId)), email: u.email });
+  return c.json({ ...(await issueCustomerToken(c.env, db, u.id, t.tenantId, CUSTOMER_SESSION_DAYS, true)), email: u.email });
 });
 
-// Customer sessions: 1 day by default; 30 days for mobile-number sign-in (the website keeps the customer signed in).
-export const CUSTOMER_SESSION_DAYS_OTP = 30;
-async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string, days = 1) {
+// Website customer sessions last a year: once signed in, a device stays signed in (lib/customer-session.ts:
+// up to 5 devices at once; "Sign out" or a password reset ends them).
+export const CUSTOMER_SESSION_DAYS = 365;
+async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string, days = CUSTOMER_SESSION_DAYS, replaceOthers = false) {
   const sessionId = crypto.randomUUID();
   const seconds = days * 86400;
   const token = await new SignJWT({ userId, tenantId, role: "CUSTOMER", scope: "customer-profile", sessionId })
     .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime(`${days * 24}h`)
     .sign(new TextEncoder().encode(env.JWT_SECRET));
-  await env.SESSIONS_KV.put(`session:${userId}`, JSON.stringify({ userId, tenantId, role: "CUSTOMER", sessionId }), { expirationTtl: seconds });
+  await saveCustomerSession(env.SESSIONS_KV, userId, tenantId, sessionId, seconds, { replaceOthers });
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
   return { token, expiresIn: seconds, role: "CUSTOMER" as const };
 }
@@ -175,12 +178,15 @@ authRoutes.post("/customer/enter", zValidator("json", z.object({ name: z.string(
   return c.json(r);
 });
 
-// ── Customer sign-in with mobile number + SMS code (lib/customer-otp.ts) ────────────
-// POST /api/auth/customer/otp/request  { phone }                → { ok, resendAfter, expiresIn }
-// POST /api/auth/customer/otp/verify   { phone, code, name? }   → { token, expiresIn (30 days), customer, created }
+// ── Customer sign-in with mobile number + one-time code (lib/customer-otp.ts) ────────────
+// POST /api/auth/customer/otp/request  { phone }                → { ok, resendAfter, expiresIn, channel: "sms" | "whatsapp" }
+// POST /api/auth/customer/otp/verify   { phone, code, name? }   → { token, expiresIn (365 days), customer, created }
+// The code goes by SMS when an SMS provider is set up, else by WhatsApp (Cloud API, template zamra_otp).
 // A number not yet on any account creates a customer account (name required). Agent / staff numbers are refused.
 authRoutes.post("/customer/otp/request", zValidator("json", z.object({ phone: z.string().trim().min(6).max(24) })), async (c) => {
-  const r = await requestOtp(c.env, c.get("tenantId"), c.req.valid("json").phone, c.req.header("cf-connecting-ip") ?? "");
+  const tenantId = c.get("tenantId");
+  const sender = smsOtpSender(c.env) ?? await whatsappOtpSender(c.env, c.get("db"), tenantId);
+  const r = await requestOtp(c.env, tenantId, c.req.valid("json").phone, c.req.header("cf-connecting-ip") ?? "", Date.now(), sender);
   if (!r.ok) return c.json({ error: r.error, ...(r.retryAfter ? { retryAfter: r.retryAfter } : {}) }, r.status);
   return c.json(r);
 });
@@ -224,7 +230,7 @@ authRoutes.post("/customer/otp/verify", zValidator("json", z.object({
     await db.update(users).set({ phone: check.phone, phoneVerified: true, ...(!user.name && name.length >= 2 ? { name } : {}), updatedAt: new Date() })
       .where(eq(users.id, user.id)).catch(() => {});
   }
-  const session = await issueCustomerToken(c.env, db, user.id, tenantId, CUSTOMER_SESSION_DAYS_OTP);
+  const session = await issueCustomerToken(c.env, db, user.id, tenantId);
   return c.json({ ...session, created, customer: { name: user.name || name || null, phone: check.phone, email: user.email ?? null } }, created ? 201 : 200);
 });
 
@@ -292,8 +298,10 @@ authRoutes.post("/logout", async (c) => {
     const { jwtVerify } = await import("jose");
     try {
       const secret  = new TextEncoder().encode(c.env.JWT_SECRET);
-      const { payload } = await jwtVerify(auth.slice(7), secret) as { payload: { userId: string } };
-      await c.env.SESSIONS_KV.delete(`session:${payload.userId}`);
+      const { payload } = await jwtVerify(auth.slice(7), secret) as { payload: { userId: string; role?: string; sessionId?: string } };
+      // Customers: only this device is signed out. Staff / agents: the session ends.
+      if (payload.role === "CUSTOMER" && payload.sessionId) await endCustomerSession(c.env.SESSIONS_KV, payload.userId, payload.sessionId);
+      else await c.env.SESSIONS_KV.delete(`session:${payload.userId}`);
     } catch {}
   }
   return c.json({ ok: true });

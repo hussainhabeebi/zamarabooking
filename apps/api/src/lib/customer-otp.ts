@@ -1,6 +1,7 @@
 // Customer sign-in with mobile number + one-time code (docs/customer-otp-login.md).
 //
-//   requestOtp → a 6-digit code by SMS (lib/sms.ts), valid 10 minutes, kept only as a hash in SESSIONS_KV.
+//   requestOtp → a 6-digit code by SMS (lib/sms.ts) or, without an SMS provider, by WhatsApp
+//                (lib/otp-whatsapp.ts); valid 10 minutes, kept only as a hash in SESSIONS_KV.
 //   verifyOtp  → at most 5 wrong tries per code; signs in the customer with this number, or creates the
 //                account (name required) on first sign-in. Business accounts (agents, staff) are refused.
 // Limits: one code per number every 30 s and 5 per hour; 30 requests per IP per hour.
@@ -15,6 +16,19 @@ export const OTP_PER_IP_HOUR = 30;
 
 /** The SMS text. It must match the template approved on the DLT portal word for word. */
 export const otpMessage = (code: string) => `${code} is your ZamraBooking login code. Valid for 10 minutes. Do not share it with anyone.`;
+
+/** How a code reaches the customer. */
+export interface OtpSender {
+  channel: "sms" | "whatsapp";
+  name: string;
+  /** Sends the code. Throws on failure. */
+  send(phone: string, code: string): Promise<void>;
+}
+
+export function smsOtpSender(env: Pick<Env, "ENVIRONMENT"> & { SMS_PROVIDER?: string }): OtpSender | null {
+  const sms = smsSender(env);
+  return sms ? { channel: "sms", name: sms.name, send: (phone, code) => sms.send(phone, otpMessage(code)) } : null;
+}
 
 /**
  * Normalises a mobile number to E.164 (+<country><number>). Plain 10-digit Indian mobiles, 0-prefixed
@@ -65,14 +79,15 @@ const codeKey = (t: string, p: string) => `cotp:${t}:${p}`;
 const hourKey = (kind: string, t: string, id: string) => `cotp_rl:${kind}:${t}:${id}:${new Date().toISOString().slice(0, 13)}`;
 
 export type OtpRequestResult =
-  | { ok: true; resendAfter: number; expiresIn: number }
+  | { ok: true; resendAfter: number; expiresIn: number; channel: "sms" | "whatsapp" }
   | { ok: false; status: 400 | 429 | 502 | 503; error: string; retryAfter?: number };
 
-export async function requestOtp(env: OtpEnv, tenantId: string, phoneInput: string, ip: string, now = Date.now()): Promise<OtpRequestResult> {
+export async function requestOtp(
+  env: OtpEnv, tenantId: string, phoneInput: string, ip: string, now = Date.now(), sender: OtpSender | null = smsOtpSender(env),
+): Promise<OtpRequestResult> {
   const phone = normalizePhone(phoneInput);
   if (!phone) return { ok: false, status: 400, error: "Enter a valid mobile number with country code (e.g. +91 98765 43210)." };
-  const sms = smsSender(env);
-  if (!sms) return { ok: false, status: 503, error: "Sign-in by SMS code isn't available yet. Please sign in with email." };
+  if (!sender) return { ok: false, status: 503, error: "Sign-in by code isn't available yet. Please sign in with email." };
 
   const kv = env.SESSIONS_KV;
   const prev = await kv.get(codeKey(tenantId, phone), "json").catch(() => null) as Stored | null;
@@ -87,9 +102,9 @@ export async function requestOtp(env: OtpEnv, tenantId: string, phoneInput: stri
 
   const code = sixDigits();
   try {
-    await sms.send(phone, otpMessage(code));
+    await sender.send(phone, code);
   } catch (err) {
-    console.error("[customer-otp] SMS send failed", sms.name, err instanceof Error ? err.message : err);
+    console.error("[customer-otp] code not sent", sender.name, err instanceof Error ? err.message : err);
     return { ok: false, status: 502, error: "We couldn't send the code. Please try again in a minute." };
   }
   await kv.put(codeKey(tenantId, phone), JSON.stringify({ hash: await hashCode(env.JWT_SECRET, phone, code), tries: 0, sentAt: now } satisfies Stored), { expirationTtl: OTP_TTL_SECONDS });
@@ -98,7 +113,7 @@ export async function requestOtp(env: OtpEnv, tenantId: string, phoneInput: stri
     const used = Number(await kv.get(k).catch(() => null) ?? 0);
     await kv.put(k, String(used + 1), { expirationTtl: 3600 }).catch(() => {});
   }
-  return { ok: true, resendAfter: OTP_RESEND_SECONDS, expiresIn: OTP_TTL_SECONDS };
+  return { ok: true, resendAfter: OTP_RESEND_SECONDS, expiresIn: OTP_TTL_SECONDS, channel: sender.channel };
 }
 
 export type OtpCheck = { ok: true; phone: string } | { ok: false; error: string };

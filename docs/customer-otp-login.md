@@ -19,6 +19,22 @@ The client chose sign-in with **name + mobile number only** (no SMS, no DLT, no 
 The OTP flow below is built and kept for later (e.g. WhatsApp OTP once Meta is set up):
 set `SIGN_IN_METHOD = "otp"`.
 
+## WhatsApp codes and staying signed in (Dec 2026)
+
+- **Code by WhatsApp:** `POST /api/auth/customer/otp/request` sends the code by SMS when an SMS provider is set up
+  (`lib/sms.ts`), otherwise by **WhatsApp** when Admin → Settings → WhatsApp has the Cloud API connected
+  (`lib/otp-whatsapp.ts`, authentication template **`zamra_otp`**, copy-code button). The answer says
+  `channel: "sms" | "whatsapp"` and the sign-in page says where the code went. The code is never logged.
+  Without either, the request answers 503 as before.
+- **Stay signed in:** website customer sessions (code, email, sign-up, password reset) last **365 days**
+  (`CUSTOMER_SESSION_DAYS`, cookie `zamra_token` uses the API's `expiresIn`). Up to **5 devices** stay signed in at
+  once (`lib/customer-session.ts`); a 6th sign-in drops the oldest. "Sign out" (API logout) ends only that device;
+  a password reset or an admin deactivating the account ends all.
+- **Test before switching on:** `/login?new=1&otp=1` shows the code sign-in while the site still uses
+  `SIGN_IN_METHOD = "mobile"`.
+- **Switch on:** `SIGN_IN_METHOD = "otp"` and `CUSTOMER_SIGN_IN_REQUIRED = true` in `apps/web/app/lib/features.ts`
+  (separate PR, after the API release and a successful test).
+
 ---
 
 # Mobile number + SMS code (kept for later)
