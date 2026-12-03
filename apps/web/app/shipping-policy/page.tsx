@@ -3,6 +3,7 @@ import { ContactLines, LegalPage } from "../components/LegalPage";
 import { BUSINESS } from "../lib/business";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/shipping-policy" },
   title: "Shipping & Delivery Policy | ZamraBooking",
   description: "How and when ZamraBooking delivers your e-tickets, vouchers and insurance policies.",
 };

@@ -4,6 +4,38 @@ import HeroBanner from "./components/HeroBanner";
 import PopularRoutes from "./components/PopularRoutes";
 import { HOTELS_ENABLED } from "./lib/features";
 import type { ReactNode } from "react";
+import type { Metadata } from "next";
+import { BUSINESS } from "./lib/business";
+import { DEFAULT_DESCRIPTION, SITE_URL } from "./lib/seo";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
+
+// Google business details (schema.org), from lib/business.ts — the same details as the footer and legal pages.
+const structuredData = [
+  {
+    "@context": "https://schema.org",
+    "@type": "TravelAgency",
+    name: BUSINESS.legalName,
+    alternateName: BUSINESS.brand,
+    url: SITE_URL,
+    logo: `${SITE_URL}/logo.png`,
+    image: `${SITE_URL}/hero/zamra-aircraft.webp`,
+    description: DEFAULT_DESCRIPTION,
+    telephone: BUSINESS.phone,
+    email: BUSINESS.email,
+    address: {
+      "@type": "PostalAddress",
+      streetAddress: BUSINESS.address[0],
+      addressLocality: "Malappuram",
+      addressRegion: "Kerala",
+      postalCode: "676505",
+      addressCountry: "IN",
+    },
+    areaServed: ["IN", "AE", "SA", "QA", "OM", "KW", "BH"],
+    sameAs: [BUSINESS.whatsappHref],
+  },
+  { "@context": "https://schema.org", "@type": "WebSite", name: BUSINESS.brand, url: SITE_URL },
+];
 
 const benefits = [
   { icon: "⚡", symbol: "fare", title: "Flight comparison", text: "Compare fares from connected flight suppliers." },
@@ -32,6 +64,7 @@ const steps = [
 export default function HomePage() {
   return (
     <main className="home-phase1">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
       <HeroBanner banners={[]} />
       <section id="flight-search" className="home-shell search-overlap">
         <h2 className="section-kicker book-flight-title">Book your Flight</h2>

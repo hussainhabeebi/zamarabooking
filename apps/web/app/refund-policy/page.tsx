@@ -4,6 +4,7 @@ import { BUSINESS } from "../lib/business";
 import styles from "../components/legal.module.css";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/refund-policy" },
   title: "Cancellation & Refund Policy | ZamraBooking",
   description: "How to cancel a ZamraBooking booking, what is refunded and how long refunds take.",
 };

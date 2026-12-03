@@ -3,6 +3,7 @@ import { ContactLines, LegalPage } from "../components/LegalPage";
 import { BUSINESS } from "../lib/business";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/about" },
   title: "About us | ZamraBooking",
   description: "ZamraBooking is the online booking site of Zamra Travels, Malappuram — flights, hotels and travel insurance for India and the Gulf.",
 };

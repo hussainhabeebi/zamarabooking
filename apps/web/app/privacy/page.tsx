@@ -3,6 +3,7 @@ import { ContactLines, LegalPage } from "../components/LegalPage";
 import { BUSINESS } from "../lib/business";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/privacy" },
   title: "Privacy Policy | ZamraBooking",
   description: "How ZamraBooking collects, uses, shares and protects your personal information.",
 };
