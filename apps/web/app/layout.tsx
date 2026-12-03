@@ -5,10 +5,19 @@ import SiteNav from "./components/SiteNav";
 import SiteFooter from "./components/SiteFooter";
 import Tracking from "./components/Tracking";
 import ReferralCapture from "./components/ReferralCapture";
+import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, SITE_URL } from "./lib/seo";
 
 export const metadata: Metadata = {
-  title: "ZamraBooking",
-  description: "Compare flights and plan your journey — India, the Gulf and beyond",
+  metadataBase: new URL(SITE_URL),
+  title: DEFAULT_TITLE,
+  description: DEFAULT_DESCRIPTION,
+  applicationName: "ZamraBooking",
+  openGraph: {
+    // No og:title / og:description here: Facebook and WhatsApp then use each page's own <title> and description.
+    type: "website", siteName: "ZamraBooking", locale: "en_IN",
+    images: [{ url: "/hero/zamra-aircraft.webp", alt: "ZamraBooking flights" }],
+  },
+  twitter: { card: "summary_large_image", images: ["/hero/zamra-aircraft.webp"] },
   manifest: "/manifest.json",
   icons: {
     icon: [{ url: "/favicon.ico", sizes: "any" }, { url: "/icon.png", type: "image/png", sizes: "512x512" }],

@@ -3,6 +3,7 @@ import { ContactLines, LegalPage } from "../components/LegalPage";
 import { BUSINESS } from "../lib/business";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/terms" },
   title: "Terms & Conditions | ZamraBooking",
   description: "The terms for booking flights, hotels and travel insurance on ZamraBooking.",
 };

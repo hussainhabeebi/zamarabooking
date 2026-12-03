@@ -4,6 +4,7 @@ import { BUSINESS } from "../lib/business";
 import styles from "../components/legal.module.css";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/contact" },
   title: "Contact us | ZamraBooking",
   description: "Contact ZamraBooking by email, phone or WhatsApp for bookings, changes, cancellations and refunds.",
 };
