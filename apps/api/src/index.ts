@@ -45,6 +45,7 @@ import { runAkbarAutoChecks } from "./lib/akbar-auto-check.js";
 import { runWhatsAppReminders } from "./lib/whatsapp-automation.js";
 import { createDb } from "@zamrabooking/db";
 import { analyticsRoutes, trackBooking, trackSearch } from "./routes/analytics.js";
+import { visaRoutes } from "./routes/visa.js";
 import { purgeAnalytics } from "./lib/search-analytics.js";
 import { purgeFareHistory } from "./lib/fare-history.js";
 
@@ -80,6 +81,7 @@ app.route("/api/agent-public",   agentPublicRoutes);
 app.route("/api/duffel-sandbox", duffelSandboxRoutes);
 app.route("/api/book",           bookDirectRoutes);
 app.route("/api/analytics",      analyticsRoutes);
+app.route("/api/visa",           visaRoutes);   // public: price list, apply with documents, status (docs/visa.md)
 app.route("/api/integrations",   integrationRoutes);
 app.route("/api/partner/v1",    partnerRoutes);
 // Guest "find my booking" — authorised by a short-lived signed trip token.

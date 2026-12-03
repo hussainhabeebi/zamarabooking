@@ -13,6 +13,7 @@ export const DEFAULT_DESCRIPTION =
 export const SITEMAP_PAGES: [string, "daily" | "weekly" | "monthly" | "yearly", number][] = [
   ["/", "daily", 1],
   ["/group-fares", "daily", 0.8],
+  ["/visa", "weekly", 0.8],
   ["/travel-check", "monthly", 0.6],
   ["/about", "yearly", 0.5],
   ["/contact", "yearly", 0.5],

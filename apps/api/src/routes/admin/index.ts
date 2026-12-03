@@ -24,6 +24,7 @@ import { leadvyneAgentsAdminRoutes } from "./leadvyne-agents.js";
 import { flightSourcesAdminRoutes } from "./flight-sources.js";
 import { akbarCancellationAdminRoutes } from "./akbar-cancellation.js";
 import { analyticsAdminRoutes } from "./analytics.js";
+import { visaAdminRoutes } from "./visa.js";
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -72,7 +73,8 @@ adminRoutes.route("/akbar-search-baggage", akbarSearchBaggageAdminRoutes);   // 
 adminRoutes.route("/cancellations", cancellationsAdminRoutes);
 adminRoutes.route("/akbar-cancellation", akbarCancellationAdminRoutes);   // full admins only (not a STAFF section)
 adminRoutes.route("/support-requests", supportAdminRoutes);
-adminRoutes.route("/analytics",     analyticsAdminRoutes);   // STAFF section "analytics"; customer details gated inside
+adminRoutes.route("/analytics",     analyticsAdminRoutes);
+adminRoutes.route("/visa",          visaAdminRoutes);        // STAFF section "visa"   // STAFF section "analytics"; customer details gated inside
 
 // Platform-level dashboard stats (SUPER_ADMIN only)
 adminRoutes.get("/dashboard", async (c) => {

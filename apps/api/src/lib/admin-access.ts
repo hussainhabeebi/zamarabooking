@@ -25,6 +25,7 @@ export const STAFF_SECTIONS = [
   { key: "manual_fares",     label: "Manual fares (price table & sheet sync)", paths: ["/flight-sources/manual/fares", "/flight-sources/manual/sync"] },
   // Customer names / emails / phones in analytics also need the "bookings" section (routes/admin/analytics.ts).
   { key: "analytics",        label: "Customer analytics & reports",        paths: ["/analytics"] },
+  { key: "visa",             label: "Visa applications & price list",      paths: ["/visa"] },
 ] as const;
 export type StaffSection = (typeof STAFF_SECTIONS)[number]["key"];
 export const STAFF_SECTION_KEYS = STAFF_SECTIONS.map((s) => s.key) as StaffSection[];
