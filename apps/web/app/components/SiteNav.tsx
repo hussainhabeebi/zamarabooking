@@ -120,12 +120,14 @@ export default function SiteNav() {
   // Group fares sits next to Flights while Admin has group fares on the website and one is open.
   const showGroupFares = groupFares || pathname.startsWith("/group-fares");
   const groupFaresItem = { key: "group-fares", label: "Group fares", href: "/group-fares" };
+  // Visa sits in the header after Flights / Group fares; phones get it in the menu (site-shell.css).
+  const visaItem = { key: "visa", label: "Visa", href: "/visa" };
   const primaryItems = [{ key: "home", label: "Home", href: "/" }, ...shown.filter(({ key }) => ["flights", "hotels", "trips"].includes(key))]
-    .flatMap((item) => (item.key === "flights" && showGroupFares ? [item, groupFaresItem] : [item]));
+    .flatMap((item) => (item.key === "flights" ? [item, ...(showGroupFares ? [groupFaresItem] : []), visaItem] : [item]));
   function isActive(key: string) { return key === "home" ? pathname === "/" : active === key; }
   const secondaryItems = [
     ...shown.filter(({ key }) => key === "hotels"),
-    // Phones have no header links: Group fares is in this menu there (site-shell.css).
+    // Phones have no header links: Group fares and Visa are in this menu there (site-shell.css).
     ...(showGroupFares ? [groupFaresItem] : []),
     { key: "visa", label: "Visa services", href: "/visa" },
     { key: "assistance", label: "Travel assistance", href: "/travel-check" },
