@@ -8,10 +8,12 @@ export const WALLET_ENABLED = false;
 
 // Customer sign-in first (docs/customer-otp-login.md): every page of the customer website asks the visitor
 // to sign in first (name + mobile number while SIGN_IN_METHOD is "mobile"), except the pages in
-// lib/login-gate.ts. Was ON in Nov 2026; switched OFF again so the site opens on the normal homepage. Set to true to turn it back on.
-export const CUSTOMER_SIGN_IN_REQUIRED = false;
+// lib/login-gate.ts. ON again from Dec 2026 (name + mobile number; a device stays signed in for a year).
+// Set to false to open the site without sign-in.
+export const CUSTOMER_SIGN_IN_REQUIRED = true;
 // How the sign-in page signs visitors in (client's choice, Nov 2026):
 //   "mobile" — name + mobile number only, no code (a visitor record, not an account; POST /api/auth/customer/enter)
-//   "otp"    — mobile number + one-time code (needs an SMS or WhatsApp OTP provider; lib/sms.ts)
+//   "otp"    — mobile number + one-time code by WhatsApp (template set in Admin) or SMS when a provider is set up.
+//              Kept off until WhatsApp delivery works (Meta payment method); test it at /login?new=1&otp=1.
 export const SIGN_IN_METHOD: "mobile" | "otp" = "mobile";
 
