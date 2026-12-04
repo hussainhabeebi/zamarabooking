@@ -14,6 +14,7 @@ export const ADMIN_ROLES = ["SUPER_ADMIN", "TENANT_ADMIN", "STAFF"] as const;
 
 // Sections staff can be given, with the admin API paths (under /api/admin) they open.
 export const STAFF_SECTIONS = [
+  { key: "customers",        label: "Customers & leads (profiles, follow-ups)", paths: ["/customers", "/leads"] },
   { key: "bookings",         label: "Bookings, cancellations & TripSafe", paths: ["/bookings", "/cancellations", "/tripsafe"] },
   { key: "agents",           label: "Agencies & Leadvyne agencies",       paths: ["/agents", "/leadvyne-agents", "/agent-program/agents", "/agent-program/documents", "/agent-program/analytics", "/agent-program/audit"] },
   { key: "agent_requests",   label: "Agent requests",                      paths: ["/agent-program/requests"] },

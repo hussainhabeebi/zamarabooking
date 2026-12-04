@@ -1,108 +1,135 @@
 "use client";
-import { useEffect, useState } from "react";
+// Admin → Today: the most important numbers first (leads to call, today's customers and bookings), then
+// shortcuts. Each card opens the page behind it. Staff only see the cards of their sections.
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { apiHeaders, API } from "@/lib/api";
+import { adminApi } from "../../../lib/files";
+import { money, ui } from "../../../lib/ui";
 
-interface Stats {
-  bookings: number;
-  tenants:  number;
-  agents:   number;
-}
+type Summary = { open: number; hot: number; due: number; unassigned: number; mine: number; booked30: number };
+type Overview = {
+  searchTracking: boolean; visitors: number; searches: number; searchers: number; paidBookings: number; abandonedSearches: number;
+  website: { byCurrency: { currency: string; created: number; paid: number; revenue: number }[] };
+  activeFareAlerts: { count: number; capped: boolean } | null;
+};
+type Booking = { id: string; status: string; origin: string; destination: string; departureDate: string; totalAmount: string; currency: string; pnr: string | null; createdAt: string; contactPhone: string | null };
 
-export default function AdminDashboard() {
-  const [stats,   setStats]   = useState<Stats | null>(null);
-  const [loading, setLoading] = useState(true);
+const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+const num = (n: number) => n.toLocaleString("en-IN");
+
+export default function TodayPage() {
+  const [leads, setLeads] = useState<Summary | null>(null);
+  const [ov, setOv] = useState<Overview | null>(null);
+  const [recent, setRecent] = useState<Booking[] | null>(null);
+  const [newCustomers, setNewCustomers] = useState<number | null>(null);
 
   useEffect(() => {
-    fetch(`${API}/api/admin/dashboard`, { headers: apiHeaders(), cache: "no-store" })
-      .then((r) => r.ok ? r.json() as Promise<Stats> : null)
-      .then((data) => setStats(data ?? { bookings: 0, tenants: 0, agents: 0 }))
-      .catch(() => setStats({ bookings: 0, tenants: 0, agents: 0 }))
-      .finally(() => setLoading(false));
+    const d = today();
+    adminApi<Summary>("/api/admin/leads/summary").then(setLeads).catch(() => {});
+    adminApi<Overview>(`/api/admin/analytics/overview?from=${d}&to=${d}`).then(setOv).catch(() => {});
+    adminApi<{ bookings: Booking[] }>("/api/admin/bookings?limit=8").then((r) => setRecent(r.bookings)).catch(() => {});
+    adminApi<{ customers: { registeredAt: string }[] }>("/api/admin/customers").then((r) => {
+      const start = new Date(Date.parse(`${d}T00:00:00+05:30`)).toISOString();
+      setNewCustomers(r.customers.filter((c) => c.registeredAt >= start).length);
+    }).catch(() => {});
   }, []);
 
-  const STATS = [
-    { label: "Total Bookings",    key: "bookings" as const, color: "#0D4B96", icon: "📋" },
-    { label: "Active Tenants",    key: "tenants"  as const, color: "#1E88D9", icon: "🏢" },
-    { label: "Registered Agents", key: "agents"   as const, color: "#6366f1", icon: "👥" },
-  ];
-
-  const QUICK_ACTIONS = [
-    { href: "/tenants",      label: "Manage Tenants",    icon: "🏢", desc: "View and configure tenants" },
-    { href: "/api-keys",     label: "API Keys",          icon: "🔑", desc: "Issue keys for integrations" },
-    { href: "/bookings",     label: "All Bookings",      icon: "📋", desc: "Search and filter bookings" },
-    { href: "/integrations", label: "Integrations",      icon: "⚙️", desc: "Manage supplier connections" },
-    { href: "/finance",      label: "Finance",           icon: "💰", desc: "Revenue and reports" },
-    { href: "/settings",     label: "Settings",          icon: "🔧", desc: "Payments, WhatsApp, e-ticket" },
-  ];
+  const inr = ov?.website.byCurrency.find((x) => x.currency === "INR");
+  const other = ov?.website.byCurrency.filter((x) => x.currency !== "INR" && x.revenue > 0) ?? [];
 
   return (
-    <div>
-      <div style={{ marginBottom: 32 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 700, color: "#f1f5f9", marginBottom: 4 }}>
-          Platform Overview
-        </h1>
-        <p style={{ color: "#64748b", fontSize: 13 }}>
-          All tenants · All suppliers · All regions
-        </p>
-      </div>
+    <div style={{ maxWidth: 1100 }}>
+      <h1 style={ui.h1}>Today</h1>
+      <p style={ui.sub}>{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
 
-      {/* Stats */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 16, marginBottom: 40 }}>
-        {STATS.map(({ label, key, color, icon }) => (
-          <div key={key} style={{
-            background: "#1e293b",
-            borderRadius: 12,
-            padding: "20px 22px",
-            border: "1px solid #334155",
-            borderTop: `3px solid ${color}`,
-          }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
-              <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500 }}>{label}</div>
-              <span style={{ fontSize: 18 }}>{icon}</span>
-            </div>
-            <div style={{ fontSize: 30, fontWeight: 700, color: "#f1f5f9", lineHeight: 1 }}>
-              {loading ? (
-                <span style={{ fontSize: 20, color: "#334155" }}>—</span>
-              ) : (
-                (stats?.[key] ?? 0).toLocaleString()
-              )}
-            </div>
+      {leads && (
+        <section style={{ marginBottom: 22 }}>
+          <h2 style={ui.h2}>Leads to work on</h2>
+          <div style={grid}>
+            <Card href="/leads?due=1" label="Follow-ups due today" value={num(leads.due)} color="#f87171" big />
+            <Card href="/leads?status=HOT" label="Hot leads" value={num(leads.hot)} color="#fb923c" big />
+            <Card href="/leads?assigned=me" label="My open leads" value={num(leads.mine)} color="#60a5fa" />
+            <Card href="/leads?assigned=none" label="Not assigned" value={num(leads.unassigned)} color="#fbbf24" />
+            <Card href="/leads?status=OPEN" label="All open leads" value={num(leads.open)} color="#94a3b8" />
+            <Card href="/leads?status=BOOKED" label="Leads booked (30 days)" value={num(leads.booked30)} color="#4ade80" />
           </div>
-        ))}
-      </div>
+        </section>
+      )}
 
-      {/* Quick actions */}
-      <div style={{ marginBottom: 8 }}>
-        <h2 style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 16, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-          Quick Actions
-        </h2>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 12 }}>
-          {QUICK_ACTIONS.map((a) => (
-            <Link key={a.href} href={a.href} style={{
-              display: "flex", alignItems: "center", gap: 14,
-              background: "#1e293b", border: "1px solid #334155",
-              borderRadius: 10, padding: "14px 16px",
-              textDecoration: "none", transition: "border-color 0.15s, background 0.15s",
-            }}
-            onMouseEnter={(e) => {
-              (e.currentTarget as HTMLAnchorElement).style.borderColor = "#0D4B96";
-              (e.currentTarget as HTMLAnchorElement).style.background = "rgba(13,75,150,.05)";
-            }}
-            onMouseLeave={(e) => {
-              (e.currentTarget as HTMLAnchorElement).style.borderColor = "#334155";
-              (e.currentTarget as HTMLAnchorElement).style.background = "#1e293b";
-            }}
-            >
-              <span style={{ fontSize: 22, flexShrink: 0 }}>{a.icon}</span>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: "#f1f5f9" }}>{a.label}</div>
-                <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>{a.desc}</div>
-              </div>
+      {ov && (
+        <section style={{ marginBottom: 22 }}>
+          <h2 style={ui.h2}>Website today</h2>
+          {!ov.searchTracking && <p style={ui.err}>Search tracking is off, so searches and leads are not being recorded. Turn it on in Analytics → Overview.</p>}
+          <div style={grid}>
+            <Card href="/analytics" label="Visitors" value={num(ov.visitors)} color="#60a5fa" />
+            {newCustomers !== null && <Card href="/customers" label="New customers" value={num(newCustomers)} color="#a78bfa" />}
+            <Card href="/analytics" label="Flight searches" value={num(ov.searches)} color="#38bdf8" sub={`${num(ov.searchers)} people`} />
+            <Card href="/bookings" label="Bookings made" value={num(inr?.created ?? 0)} color="#fbbf24" />
+            <Card href="/bookings" label="Paid bookings" value={num(ov.paidBookings)} color="#4ade80" />
+            <Card href="/finance" label="Revenue" value={money(inr?.revenue ?? 0)} color="#4ade80" sub={other.map((o) => money(o.revenue, o.currency)).join(" · ") || undefined} />
+            {ov.activeFareAlerts && <Card href="/analytics" label="Active fare alerts" value={`${num(ov.activeFareAlerts.count)}${ov.activeFareAlerts.capped ? "+" : ""}`} color="#f472b6" />}
+          </div>
+        </section>
+      )}
+
+      {recent && (
+        <section style={ui.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <h2 style={{ ...ui.h2, margin: 0 }}>Latest bookings</h2>
+            <Link href="/bookings" style={{ color: "#93c5fd", fontSize: 13 }}>All bookings →</Link>
+          </div>
+          {recent.length === 0 ? <p style={ui.muted}>No bookings yet.</p> : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr>{["Booked", "Route", "Travel", "Amount", "PNR", "Status"].map((h) => <th key={h} style={ui.th}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {recent.map((b) => (
+                    <tr key={b.id}>
+                      <td style={ui.td}><Link href={`/bookings/${b.id}`} style={{ color: "#93c5fd" }}>{new Date(b.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</Link></td>
+                      <td style={ui.td}>{b.origin} → {b.destination}</td>
+                      <td style={ui.td}>{String(b.departureDate).slice(0, 10)}</td>
+                      <td style={ui.td}>{money(b.totalAmount, b.currency)}</td>
+                      <td style={ui.td}>{b.pnr ?? "—"}</td>
+                      <td style={ui.td}>{b.status.replace(/_/g, " ")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      <section>
+        <h2 style={ui.h2}>Shortcuts</h2>
+        <div style={grid}>
+          {[
+            ["/customers", "🧑 Find a customer", "By ZB number, name or mobile"],
+            ["/leads", "➕ Add a lead", "Walk-in or phone enquiry"],
+            ["/cancellations", "↩️ Cancellations", "Requests to handle"],
+            ["/support", "🛟 Support", "Customer requests"],
+            ["/analytics", "📈 Reports", "Sectors, dates, revenue, CSV"],
+            ["/users", "🧑‍💼 Staff", "Add staff and set what they can open"],
+          ].map(([href, title, desc]) => (
+            <Link key={href} href={href} style={{ ...ui.card, marginBottom: 0, textDecoration: "none", display: "block" }}>
+              <div style={{ color: "#f1f5f9", fontWeight: 700, fontSize: 14 }}>{title}</div>
+              <div style={ui.muted}>{desc}</div>
             </Link>
           ))}
         </div>
-      </div>
+      </section>
     </div>
+  );
+}
+
+const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 12 };
+
+function Card({ href, label, value, color, sub, big }: { href: string; label: string; value: string; color: string; sub?: string; big?: boolean }) {
+  return (
+    <Link href={href} style={{ ...ui.card, marginBottom: 0, borderTop: `3px solid ${color}`, textDecoration: "none", display: "block", padding: big ? 18 : 14 }}>
+      <div style={{ color: "#94a3b8", fontSize: 12, fontWeight: 600 }}>{label}</div>
+      <div style={{ color: "#f1f5f9", fontSize: big ? 30 : 24, fontWeight: 800, marginTop: 4 }}>{value}</div>
+      {sub && <div style={ui.muted}>{sub}</div>}
+    </Link>
   );
 }

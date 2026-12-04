@@ -12,6 +12,22 @@ type AdminUser = {
 type Result = { email: string; link?: string | null; temporaryPassword?: string | null };
 
 const ROLE_LABEL: Record<string, string> = { SUPER_ADMIN: "Admin (full access)", TENANT_ADMIN: "Admin (limited)", STAFF: "Staff" };
+// Ready-made staff roles (client's list); the sections can still be changed one by one.
+const ROLE_PRESETS: { label: string; sections: string[] }[] = [
+  { label: "Sales manager", sections: ["customers", "analytics", "support"] },
+  { label: "Booking staff", sections: ["bookings", "support", "visa"] },
+  { label: "Marketing staff", sections: ["analytics"] },
+  { label: "Accounts staff", sections: ["finance", "wallet_recharges", "customer_wallets"] },
+];
+function Presets({ onPick }: { onPick: (sections: string[]) => void }) {
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+      <span style={ui.muted}>Role:</span>
+      {ROLE_PRESETS.map((r) => <button type="button" key={r.label} style={{ ...ui.ghost, padding: "4px 10px", fontSize: 12 }} onClick={() => onPick(r.sections)}>{r.label}</button>)}
+    </div>
+  );
+}
+
 const blank = { name: "", email: "", phone: "", role: "STAFF" as "STAFF" | "SUPER_ADMIN", permissions: ["bookings", "support"] as string[], delivery: "invite" as "invite" | "temporary" };
 
 export default function UsersPage() {
@@ -104,6 +120,7 @@ export default function UsersPage() {
           </div>
           {form.role === "STAFF" && (
             <div style={{ marginTop: 12 }}>
+              <Presets onPick={(p) => setForm({ ...form, permissions: p })} />
               <div style={{ ...ui.muted, marginBottom: 6 }}>Sections this person can open</div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {sections.map((s) => <button type="button" key={s.key} style={ui.chip(form.permissions.includes(s.key))} onClick={() => setForm({ ...form, permissions: togglePerm(form.permissions, s.key) })}>{s.label}</button>)}
@@ -141,6 +158,7 @@ export default function UsersPage() {
                           <option value="STAFF">Staff — selected sections</option>
                           <option value="SUPER_ADMIN">Admin — full access</option>
                         </select>
+                        {editRole === "STAFF" && <Presets onPick={setEditPerms} />}
                         {editRole === "STAFF" && (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                             {sections.map((s) => <button type="button" key={s.key} style={ui.chip(editPerms.includes(s.key))} onClick={() => setEditPerms(togglePerm(editPerms, s.key))}>{s.label}</button>)}

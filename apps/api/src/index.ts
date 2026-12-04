@@ -14,6 +14,7 @@ import { fareRoutes }          from "./routes/fares.js";
 import { groupFareRoutes }     from "./routes/group-fares.js";
 import { agentPortalRoutes, agentPublicRoutes } from "./routes/agent-portal.js";
 import { sweepFareAlerts }     from "./lib/fare-alert-sweep.js";
+import { runLeadRules }        from "./lib/crm.js";
 import { bookingRoutes }       from "./routes/booking.js";
 import { duffelSandboxRoutes } from "./routes/duffel-sandbox.js";
 import { bookDirectRoutes }    from "./routes/book.js";
@@ -177,6 +178,10 @@ export default {
       ctx.waitUntil(runWhatsAppReminders(env, createDb(env.DB))
         .then((r) => console.info("[whatsapp-reminders]", JSON.stringify(r)))
         .catch((err) => console.error("[whatsapp-reminders]", err)));
+      // Customers & leads: customer numbers, lead rules A/B/D/E (docs/crm.md). Only the CRM tables are written.
+      ctx.waitUntil(runLeadRules(env, createDb(env.DB) as never)
+        .then((r) => console.info("[crm] lead rules", JSON.stringify(r)))
+        .catch((err) => console.error("[crm] lead rules", err)));
       // Akbar bookings paid on Akbar but still without a PNR or ticket numbers: read-only status check.
       ctx.waitUntil(runAkbarAutoChecks(env, createDb(env.DB))
         .then((r) => console.info("[akbar-auto-check]", JSON.stringify(r)))
