@@ -20,9 +20,11 @@ type Profile = {
   enquiries: { kind: string; id: string; title: string; detail: string | null; status: string; at: string }[];
   lead: { id: string; status: string; statusLabel: string; assignedTo: { name: string } | null; followUpAt: string | null; origin: string | null; destination: string | null; departureDate: string | null } | null;
   history: Activity[];
+  fareAlerts: { id: string; createdAt: string; origin: string; destination: string; travelDate: string; currency: string; previousFare: number | null;
+    currentFare: number | null; difference: number | null; targetPrice: number; notifications: number; channels: string[] }[];
 };
 
-const TABS = ["Searches", "Bookings", "Enquiries", "WhatsApp", "Email"] as const;
+const TABS = ["Searches", "Bookings", "Fare alerts", "Enquiries", "WhatsApp", "Email"] as const;
 
 export default function CustomerProfilePage() {
   const { ref } = useParams<{ ref: string }>();
@@ -104,7 +106,7 @@ export default function CustomerProfilePage() {
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0 12px" }}>
         {TABS.map((t) => {
-          const n = { Searches: p.searches.length, Bookings: p.bookings.length, Enquiries: p.enquiries.length, WhatsApp: p.whatsapp.length, Email: p.emails.length }[t];
+          const n = { Searches: p.searches.length, Bookings: p.bookings.length, "Fare alerts": p.fareAlerts?.length ?? 0, Enquiries: p.enquiries.length, WhatsApp: p.whatsapp.length, Email: p.emails.length }[t];
           return <button key={t} style={ui.chip(tab === t)} onClick={() => setTab(t)}>{t} ({n})</button>;
         })}
       </div>
@@ -118,6 +120,11 @@ export default function CustomerProfilePage() {
             rows={p.bookings.map((b) => [<Link key="l" href={`/bookings/${b.id}`} style={{ color: "#93c5fd" }}>{when(b.createdAt)}</Link>, `${b.origin} → ${b.destination}`, String(b.departureDate).slice(0, 10),
               [b.airline, b.flightNumber].filter(Boolean).join(" ") || "—", `${b.leadPassenger ?? "—"}${b.passengers > 1 ? ` +${b.passengers - 1}` : ""}`, money(b.amount, b.currency), b.pnr ?? "—",
               `${b.status.replace(/_/g, " ")}${b.paid ? "" : " (unpaid)"}`])} />}
+          {tab === "Fare alerts" && <Table head={["Set up", "Route", "Travel date", "Previous fare", "Current fare", "Difference", "Messages sent", "By"]}
+            rows={(p.fareAlerts ?? []).map((a) => [when(a.createdAt), `${a.origin} → ${a.destination}`, a.travelDate,
+              a.previousFare === null ? "—" : money(a.previousFare, a.currency), a.currentFare === null ? "—" : money(a.currentFare, a.currency),
+              a.difference === null ? "—" : <span key="d" style={{ color: a.difference > 0 ? "#4ade80" : a.difference < 0 ? "#f87171" : undefined, fontWeight: 700 }}>{a.difference > 0 ? `▼ ${money(a.difference, a.currency)}` : a.difference < 0 ? `▲ ${money(-a.difference, a.currency)}` : "No change"}</span>,
+              a.notifications, a.channels.join(", ")])} />}
           {tab === "Enquiries" && <Table head={["Date", "Type", "Subject", "Detail", "Status"]}
             rows={p.enquiries.map((e) => [when(e.at), e.kind, e.title, e.detail ?? "—", e.status])} />}
           {tab === "WhatsApp" && <Table head={["Sent", "Type", "Template", "Status", "Error"]}

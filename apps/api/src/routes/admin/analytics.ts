@@ -264,16 +264,31 @@ analyticsAdminRoutes.get("/fare-alerts", async (c) => {
     r.alerts++; if (a.phone) r.whatsapp++; if (a.email) r.email++; if (a.notifications > 0) r.notified++;
     routes.set(k, r);
   }
-  const rows = inRange.sort((a, b) => b.createdAt - a.createdAt).map((a) => ({
-    id: a.id, createdAt: new Date(a.createdAt).toISOString(), origin: a.origin, destination: a.destination, travelDate: a.date, currency: a.currency,
-    seenPrice: a.seenPrice ?? null, targetPrice: a.targetPrice, lastNotifiedPrice: a.lastPrice, notifications: a.notifications,
-    email: customers ? a.email : maskEmail(a.email), phone: customers ? a.phone : maskPhone(a.phone), push: Boolean(a.push),
-  }));
+  // Fare drop view: the latest lowest fare seen for the route + date (fare_history), the customer the alert
+  // belongs to (by mobile / email) and the latest fare-drop WhatsApp status.
+  const drop = await fareDropDetails(c.get("db") as never, f.tenantId, inRange);
+  const rows = inRange.sort((a, b) => b.createdAt - a.createdAt).map((a) => {
+    const cur = drop.current.get(`${a.origin}-${a.destination}-${a.date}-${a.currency}`) ?? null;
+    const prev = a.seenPrice ?? null;
+    const who = (a.phone && drop.byPhone.get(a.phone)) || (a.email && drop.byEmail.get(a.email.toLowerCase())) || null;
+    const wa = a.phone ? drop.whatsapp.get(a.phone) ?? null : null;
+    return {
+      id: a.id, createdAt: new Date(a.createdAt).toISOString(), origin: a.origin, destination: a.destination, travelDate: a.date, currency: a.currency,
+      seenPrice: prev, targetPrice: a.targetPrice, lastNotifiedPrice: a.lastPrice, notifications: a.notifications,
+      currentPrice: cur?.price ?? null, currentSeenOn: cur?.day ?? null,
+      difference: prev !== null && cur ? Math.round(prev - cur.price) : null,
+      customerId: who?.customerId ?? null, customerName: customers ? who?.name ?? null : null,
+      notificationStatus: a.notifications > 0 ? (wa ? `WhatsApp ${wa.status.toLowerCase()}${wa.error ? ` (${wa.error.slice(0, 60)})` : ""}` : "Sent") : "Not sent yet",
+      email: customers ? a.email : maskEmail(a.email), phone: customers ? a.phone : maskPhone(a.phone), push: Boolean(a.push),
+    };
+  });
   if (wantsCsv(c)) {
     return csv(c, "fare-alerts", f, [
       { key: "createdAt", label: "Created" }, { key: "origin", label: "From" }, { key: "destination", label: "To" }, { key: "travelDate", label: "Travel date" },
       { key: "currency", label: "Currency" }, { key: "seenPrice", label: "Price seen" }, { key: "targetPrice", label: "Target" },
-      { key: "lastNotifiedPrice", label: "Last price sent" }, { key: "notifications", label: "Messages sent" },
+      { key: "currentPrice", label: "Current fare" }, { key: "difference", label: "Fare difference" },
+      { key: "lastNotifiedPrice", label: "Last price sent" }, { key: "notifications", label: "Messages sent" }, { key: "notificationStatus", label: "Notification status" },
+      { key: "customerId", label: "Customer ID" }, { key: "customerName", label: "Customer" },
       { key: "email", label: "Email" }, { key: "phone", label: "WhatsApp" },
     ], rows, customers);
   }
@@ -283,6 +298,7 @@ analyticsAdminRoutes.get("/fare-alerts", async (c) => {
       active: alerts.length, created: inRange.length,
       whatsapp: inRange.filter((a) => a.phone).length, email: inRange.filter((a) => a.email).length, push: inRange.filter((a) => a.push).length,
       notified: inRange.filter((a) => a.notifications > 0).length,
+      droppedNow: rows.filter((r) => (r.difference ?? 0) > 0).length,
     },
     routes: [...routes.values()].sort((a, b) => b.alerts - a.alerts).slice(0, 50),
     rows: rows.slice(0, 500),
@@ -383,3 +399,44 @@ analyticsAdminRoutes.get("/referrals", async (c) => {
     referrers: referrerRows.slice(0, 200), referrals: referralRows.slice(0, 500),
   });
 });
+
+// ── Fare drop details for the fare-alert report ─────────────────────────────────────────────────
+
+type RawDb = { all: <T>(q: unknown) => Promise<T[]> };
+const chunks = <T>(xs: T[], n = 90) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
+/** Latest fare per route + travel date + currency, customers by mobile / email, latest fare-drop WhatsApp per mobile. */
+export async function fareDropDetails(db: RawDb, tenantId: string, alerts: Pick<FareAlert, "origin" | "destination" | "date" | "currency" | "phone" | "email">[]) {
+  const current = new Map<string, { price: number; day: string }>();
+  const byPhone = new Map<string, { customerId: string | null; name: string | null }>();
+  const byEmail = new Map<string, { customerId: string | null; name: string | null }>();
+  const whatsapp = new Map<string, { status: string; error: string | null; at: string }>();
+  if (!alerts.length) return { current, byPhone, byEmail, whatsapp };
+
+  const dates = [...new Set(alerts.map((a) => a.date))];
+  for (const part of chunks(dates)) {
+    const rows = await db.all<{ origin: string; destination: string; travel_date: string; currency: string; day: string; last_price: number }>(sql`
+      SELECT fh.origin, fh.destination, fh.travel_date, fh.currency, fh.day, fh.last_price FROM fare_history fh
+      WHERE fh.tenant_id = ${tenantId} AND fh.travel_date IN (${sql.join(part.map((d) => sql`${d}`), sql`, `)})
+        AND fh.day = (SELECT MAX(f2.day) FROM fare_history f2 WHERE f2.tenant_id = fh.tenant_id AND f2.origin = fh.origin
+          AND f2.destination = fh.destination AND f2.travel_date = fh.travel_date AND f2.currency = fh.currency)`);
+    for (const r of rows) current.set(`${r.origin}-${r.destination}-${r.travel_date}-${r.currency}`, { price: Number(r.last_price), day: r.day });
+  }
+  const phones = [...new Set(alerts.map((a) => a.phone).filter((p): p is string => !!p))];
+  const emails = [...new Set(alerts.map((a) => a.email?.toLowerCase()).filter((e): e is string => !!e))];
+  for (const part of chunks(phones)) {
+    const list = sql.join(part.map((p) => sql`${p}`), sql`, `);
+    const us = await db.all<{ phone: string; name: string | null; customer_no: number | null }>(sql`SELECT u.phone, u.name, cn.customer_no FROM users u
+      LEFT JOIN customer_numbers cn ON cn.user_id = u.id WHERE u.tenant_id = ${tenantId} AND u.role = 'CUSTOMER' AND u.phone IN (${list})`);
+    for (const u of us) byPhone.set(u.phone, { customerId: u.customer_no ? `ZB${u.customer_no}` : null, name: u.name });
+    const logs = await db.all<{ to_phone: string; status: string; error: string | null; created_at: string }>(sql`SELECT to_phone, status, error, created_at
+      FROM whatsapp_logs WHERE tenant_id = ${tenantId} AND category = 'alert' AND to_phone IN (${list}) ORDER BY created_at`);
+    for (const l of logs) whatsapp.set(l.to_phone, { status: l.status, error: l.error, at: l.created_at });
+  }
+  for (const part of chunks(emails)) {
+    const us = await db.all<{ email: string; name: string | null; customer_no: number | null }>(sql`SELECT lower(u.email) AS email, u.name, cn.customer_no FROM users u
+      LEFT JOIN customer_numbers cn ON cn.user_id = u.id WHERE u.tenant_id = ${tenantId} AND u.role = 'CUSTOMER' AND lower(u.email) IN (${sql.join(part.map((e) => sql`${e}`), sql`, `)})`);
+    for (const u of us) byEmail.set(u.email, { customerId: u.customer_no ? `ZB${u.customer_no}` : null, name: u.name });
+  }
+  return { current, byPhone, byEmail, whatsapp };
+}

@@ -14,6 +14,9 @@ type Row = {
 
 export default function CustomersPage() {
   const [q, setQ] = useState("");
+  const [segment, setSegment] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<{ customers: Row[]; total: number; pageSize: number } | null>(null);
   const [error, setError] = useState("");
@@ -21,19 +24,29 @@ export default function CustomersPage() {
   const load = useCallback((p = page, query = q) => {
     const s = new URLSearchParams({ page: String(p) });
     if (query.trim()) s.set("q", query.trim());
+    if (segment) s.set("segment", segment);
+    if (origin.length === 3) s.set("origin", origin);
+    if (destination.length === 3) s.set("destination", destination);
     adminApi(`/api/admin/customers?${s}`).then((d) => { setData(d); setError(""); }).catch((e) => setError(e.message));
-  }, [page, q]);
-  useEffect(() => { load(); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, q, segment, origin, destination]);
+  useEffect(() => { load(); }, [page, segment]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   return (
     <div style={{ maxWidth: 1200 }}>
       <h1 style={ui.h1}>Customers</h1>
       <p style={ui.sub}>Every customer account. The ZB number is given automatically at sign-up and never changes. Open a customer for their full history.</p>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+        {[["", "All customers"], ["booked", "Booked before"], ["not_booked", "Searched, never booked"], ["unbooked_many", "Several searches, no booking"], ["same_fare", "Keeps checking the same fare"]].map(([k, l]) => (
+          <button key={k || "all"} style={ui.chip(segment === k)} onClick={() => { setSegment(k); setPage(1); }}>{l}</button>
+        ))}
+      </div>
       <form onSubmit={(e) => { e.preventDefault(); setPage(1); load(1); }} style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
         <input style={{ ...ui.input, flex: "1 1 260px" }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="ZB number, name, mobile or email" />
+        <input style={{ ...ui.input, width: 110 }} value={origin} maxLength={3} onChange={(e) => setOrigin(e.target.value.toUpperCase())} placeholder="From (CCJ)" />
+        <input style={{ ...ui.input, width: 110 }} value={destination} maxLength={3} onChange={(e) => setDestination(e.target.value.toUpperCase())} placeholder="Interested in (DXB)" />
         <button style={ui.btn}>Search</button>
-        {q && <button type="button" style={ui.ghost} onClick={() => { setQ(""); setPage(1); load(1, ""); }}>Clear</button>}
+        {(q || origin || destination) && <button type="button" style={ui.ghost} onClick={() => { setQ(""); setOrigin(""); setDestination(""); setPage(1); setTimeout(() => load(1, ""), 0); }}>Clear</button>}
       </form>
       {error && <p style={ui.err}>{error}</p>}
       {data && (

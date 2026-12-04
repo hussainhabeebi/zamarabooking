@@ -188,7 +188,7 @@ export default function AnalyticsPage() {
 
       {data && tab === "fare-alerts" && (
         <>
-          <Kpis items={[["Active alerts", data.summary.active], ["Created in period", data.summary.created], ["With WhatsApp", data.summary.whatsapp], ["With email", data.summary.email], ["With push", data.summary.push ?? 0], ["Price drop sent", data.summary.notified]]} />
+          <Kpis items={[["Active alerts", data.summary.active], ["Created in period", data.summary.created], ["With WhatsApp", data.summary.whatsapp], ["With email", data.summary.email], ["With push", data.summary.push ?? 0], ["Price drop sent", data.summary.notified], ["Fare lower now", data.summary.droppedNow ?? 0]]} />
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12, alignItems: "flex-end" }}>
             <label style={ui.label}>From<input style={{ ...ui.input, width: 70 }} maxLength={3} placeholder="CCJ" value={origin} onChange={(e) => setOrigin(e.target.value.toUpperCase())} /></label>
             <label style={ui.label}>To<input style={{ ...ui.input, width: 70 }} maxLength={3} placeholder="DXB" value={destination} onChange={(e) => setDestination(e.target.value.toUpperCase())} /></label>
@@ -196,11 +196,16 @@ export default function AnalyticsPage() {
           <Section title="Alerts by route">
             <Table rows={data.routes} cols={[["Route", (r) => `${r.origin} → ${r.destination}`], ["Alerts", (r) => num(r.alerts)], ["WhatsApp", (r) => num(r.whatsapp)], ["Email", (r) => num(r.email)], ["Notified", (r) => num(r.notified)]]} />
           </Section>
-          <Section title="Subscribers" onCsv={() => download("fare-alerts")} note={`${data.customers ? "Contacts shown." : "Contacts are masked (needs Bookings access)."} Alerts end after the travel date or 3 price-drop messages.${data.capped ? " Only the first 10,000 alerts were read." : ""}`}>
+          <Section title="Subscribers" onCsv={() => download("fare-alerts")} note={`${data.customers ? "Contacts shown." : "Contacts are masked (needs Bookings access)."} Alerts end after the travel date or 3 price-drop messages. Current fare = the latest lowest fare per adult seen for the same route, date and currency (customer searches and the 4-hourly re-check); it is not matched by airline, flight, baggage or fare conditions.${data.capped ? " Only the first 10,000 alerts were read." : ""}`}>
             <Table rows={data.rows} cols={[
               ["Created", (r) => when(r.createdAt)], ["Route", (r) => `${r.origin} → ${r.destination}`], ["Travel date", (r) => r.travelDate],
-              ["Price seen", (r) => (r.seenPrice ? money(r.seenPrice, r.currency) : "—")], ["Target", (r) => money(r.targetPrice, r.currency)],
+              ["Customer", (r) => (r.customerId ? <a href={`/customers/${r.customerId}`} style={{ color: "#93c5fd" }}>{r.customerId}{r.customerName ? ` · ${r.customerName}` : ""}</a> : "—")],
+              ["Previous fare", (r) => (r.seenPrice ? money(r.seenPrice, r.currency) : "—")],
+              ["Current fare", (r) => (r.currentPrice ? money(r.currentPrice, r.currency) : "—")],
+              ["Difference", (r) => (r.difference === null || r.difference === undefined ? "—" : <span style={{ color: r.difference > 0 ? "#4ade80" : r.difference < 0 ? "#f87171" : undefined, fontWeight: 700 }}>{r.difference > 0 ? `▼ ${money(r.difference, r.currency)}` : r.difference < 0 ? `▲ ${money(-r.difference, r.currency)}` : "No change"}</span>)],
+              ["Target", (r) => money(r.targetPrice, r.currency)],
               ["Last sent", (r) => (r.lastNotifiedPrice ? money(r.lastNotifiedPrice, r.currency) : "—")], ["Messages", (r) => num(r.notifications)],
+              ["Notification", (r) => r.notificationStatus ?? "—"],
               ["WhatsApp", (r) => r.phone ?? "—"], ["Email", (r) => r.email ?? "—"], ["Push", (r) => (r.push ? "Yes" : "—")],
             ]} />
           </Section>

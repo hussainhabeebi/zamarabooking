@@ -199,3 +199,51 @@ test("admin API: customers list, profile, leads, history and permissions", async
   assert.equal(staffCanOpen("/api/admin/leads", ["customers"]), true);
   assert.equal(staffCanOpen("/api/admin/leads", ["bookings"]), false);
 });
+
+test("customer filters: booked, never booked, several searches, same fare, destination", async () => {
+  role = "SUPER_ADMIN"; me = "admin-1";
+  const names = async (qs: string) => (await call(`/customers?${qs}`)).body.customers.map((c: any) => c.name).sort();
+  assert.deepEqual(await names("segment=booked"), ["Ayesha", "Faisal"]);
+  const never = await names("segment=not_booked");
+  assert.ok(never.includes("Rahul") && never.includes("Sana") && !never.includes("Faisal") && !never.includes("Ayesha"));
+  assert.deepEqual(await names("segment=unbooked_many"), ["Rahul"]);          // two COK-JED searches, no paid booking
+  assert.ok(!(await names("segment=same_fare")).includes("Ayesha"));          // searched 5 times but booked
+  assert.ok((await names("destination=JED")).includes("Rahul"));
+  assert.ok(!(await names("destination=JED")).includes("Ayesha"));
+  assert.ok((await names("origin=ccj&destination=dxb")).includes("Faisal"));
+});
+
+test("bookings list: search by ZB number, booking ID, route, travel date, payment", async () => {
+  const { bookingsAdminRoutes } = await import("../src/routes/admin/bookings.js");
+  const b = () => new Hono<any>().use("*", async (c, next) => { c.set("db", db); c.set("tenantId", T); c.set("userRole", "TENANT_ADMIN"); await next(); })
+    .route("/bookings", bookingsAdminRoutes);
+  const get = async (qs: string) => (await (await b().request(`/bookings?${qs}`, {}, env)).json()) as any;
+  const ids = async (qs: string) => (await get(qs)).bookings.map((x: any) => x.id).sort();
+  const all = await get("");
+  assert.equal(all.total, 3);
+  const hot = all.bookings.find((x: any) => x.id === "bk-hot");
+  assert.equal(hot.customerId, "ZB10002");
+  assert.equal(hot.airline, "Air India Express");
+  assert.equal(hot.flightNumber, "IX 345");
+  assert.equal(hot.paymentStatus, "SUCCESS");
+  assert.equal(hot.paid, true);
+  assert.deepEqual(await ids("q=ZB10005"), ["bk-paid"]);
+  assert.deepEqual(await ids("q=bk-unp"), ["bk-unpaid"]);
+  assert.deepEqual(await ids("payment=unpaid"), ["bk-unpaid"]);
+  assert.equal((await ids("origin=CCJ&destination=DXB&from=2026-12-20&to=2026-12-20")).length, 3);
+  assert.deepEqual(await ids("destination=JED"), []);
+  assert.deepEqual(await ids("to=2026-12-19"), []);
+  assert.equal((await get("limit=2")).bookings.length, 2);
+  assert.equal((await get("limit=2")).total, 3);
+});
+
+test("fare drop details: current fare, customer, WhatsApp status", async () => {
+  const { fareDropDetails } = await import("../src/routes/admin/analytics.js");
+  await pg.query(`INSERT INTO fare_history (tenant_id, origin, destination, travel_date, currency, day, min_price, last_price, samples) VALUES
+    ($1, 'CCJ', 'DXB', '2026-12-20', 'INR', '2026-12-01', 20000, 20000, 1), ($1, 'CCJ', 'DXB', '2026-12-20', 'INR', '2026-12-03', 18500, 18500, 2)`, [T]);
+  await pg.query(`INSERT INTO whatsapp_logs (tenant_id, to_phone, category, status, created_at) VALUES ($1, '+919800000003', 'alert', 'DELIVERED', '2026-12-03T10:00:00Z')`, [T]);
+  const d = await fareDropDetails(db, T, [{ origin: "CCJ", destination: "DXB", date: "2026-12-20", currency: "INR", phone: "+919800000003", email: null }]);
+  assert.deepEqual(d.current.get("CCJ-DXB-2026-12-20-INR"), { price: 18500, day: "2026-12-03" });
+  assert.equal(d.byPhone.get("+919800000003")?.customerId, "ZB10003");
+  assert.equal(d.whatsapp.get("+919800000003")?.status, "DELIVERED");
+});
