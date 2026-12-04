@@ -209,7 +209,8 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
             </form>
           )}
 
-          {!useEmail && <button type="button" className="zb-link email" onClick={() => setUseEmail(true)}>Have an account? Sign in with email</button>}
+          {/* Code sign-in is the only option on this page (client's choice, Dec 2026); ?email=1 still opens the email form. */}
+          {!useEmail && method === "mobile" && <button type="button" className="zb-link email" onClick={() => setUseEmail(true)}>Have an account? Sign in with email</button>}
         </section>
       </main>
     </div>
