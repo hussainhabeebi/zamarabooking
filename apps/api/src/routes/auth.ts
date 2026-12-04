@@ -14,6 +14,7 @@ import { checkOtp, normalizePhone, phoneVariants, requestOtp, smsOtpSender } fro
 import { whatsappOtpSender } from "../lib/otp-whatsapp.js";
 import { endCustomerSession, saveCustomerSession } from "../lib/customer-session.js";
 import { recordEntry } from "../lib/site-entries.js";
+import { recordSignIn, type SignInMethod, type SignInRequest } from "../lib/sign-ins.js";
 
 export const authRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 authRoutes.route("/social", socialAuthRoutes);
@@ -100,7 +101,7 @@ authRoutes.post("/customer/register", zValidator("json", customerRegisterSchema)
   if (!user) throw new HTTPException(409, { message: "An account with this email already exists. Please sign in." });
   if (user.email) c.executionCtx.waitUntil(emailCustomerWelcome(c.env, db, tenantId, { id: user.id, email: user.email, name: user.name }).catch(() => {}));
 
-  return c.json({ ...(await issueCustomerToken(c.env, db, user.id, tenantId)), customer: { name: user.name, email: user.email } }, 201);
+  return c.json({ ...(await issueCustomerToken(c.env, db, user.id, tenantId, CUSTOMER_SESSION_DAYS, false, { method: "register", req: c.req })), customer: { name: user.name, email: user.email } }, 201);
 });
 
 // ── Customer password reset (zamrabooking.com) ──────────────────────────────────
@@ -151,13 +152,14 @@ authRoutes.post("/customer/reset/:token", zValidator("json", z.object({ password
     .returning({ id: users.id, email: users.email });
   if (!u) throw new HTTPException(404, { message: "This account is no longer active." });
   // Signs out other devices (customer sessions are checked on every request) and signs in here.
-  return c.json({ ...(await issueCustomerToken(c.env, db, u.id, t.tenantId, CUSTOMER_SESSION_DAYS, true)), email: u.email });
+  return c.json({ ...(await issueCustomerToken(c.env, db, u.id, t.tenantId, CUSTOMER_SESSION_DAYS, true, { method: "password_reset", req: c.req })), email: u.email });
 });
 
 // Website customer sessions last a year: once signed in, a device stays signed in (lib/customer-session.ts:
 // up to 5 devices at once; "Sign out" or a password reset ends them).
 export const CUSTOMER_SESSION_DAYS = 365;
-async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string, days = CUSTOMER_SESSION_DAYS, replaceOthers = false) {
+async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string, days = CUSTOMER_SESSION_DAYS, replaceOthers = false,
+  signIn?: { method: SignInMethod; req?: SignInRequest }) {
   const sessionId = crypto.randomUUID();
   const seconds = days * 86400;
   const token = await new SignJWT({ userId, tenantId, role: "CUSTOMER", scope: "customer-profile", sessionId })
@@ -165,6 +167,7 @@ async function issueCustomerToken(env: Env, db: Variables["db"], userId: string,
     .sign(new TextEncoder().encode(env.JWT_SECRET));
   await saveCustomerSession(env.SESSIONS_KV, userId, tenantId, sessionId, seconds, { replaceOthers });
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
+  if (signIn) await recordSignIn(db, tenantId, userId, signIn.method, signIn.req);   // never throws
   return { token, expiresIn: seconds, role: "CUSTOMER" as const };
 }
 
@@ -230,7 +233,7 @@ authRoutes.post("/customer/otp/verify", zValidator("json", z.object({
     await db.update(users).set({ phone: check.phone, phoneVerified: true, ...(!user.name && name.length >= 2 ? { name } : {}), updatedAt: new Date() })
       .where(eq(users.id, user.id)).catch(() => {});
   }
-  const session = await issueCustomerToken(c.env, db, user.id, tenantId);
+  const session = await issueCustomerToken(c.env, db, user.id, tenantId, CUSTOMER_SESSION_DAYS, false, { method: created ? "register" : "otp", req: c.req });
   return c.json({ ...session, created, customer: { name: user.name || name || null, phone: check.phone, email: user.email ?? null } }, created ? 201 : 200);
 });
 
@@ -266,7 +269,7 @@ authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
 
   // Customers get the scoped customer token (profile + wallet only), not a staff token.
   if (user.role === "CUSTOMER") {
-    return c.json(await issueCustomerToken(c.env, db, user.id, tenantId));
+    return c.json(await issueCustomerToken(c.env, db, user.id, tenantId, CUSTOMER_SESSION_DAYS, false, { method: body.otp && !(body.password && user.passwordHash) ? "otp" : "password", req: c.req }));
   }
 
   const secret = new TextEncoder().encode(c.env.JWT_SECRET);

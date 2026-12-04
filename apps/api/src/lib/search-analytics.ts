@@ -16,7 +16,7 @@
 
 import { jwtVerify } from "jose";
 import { and, eq, lt, sql } from "drizzle-orm";
-import { searchEvents, siteVisits } from "@zamrabooking/db/schema";
+import { searchEventFlights, searchEvents, siteVisits } from "@zamrabooking/db/schema";
 import { NOW } from "@zamrabooking/db";
 import type { Env } from "../types.js";
 import { cheapestPerAdult } from "./fare-insights.js";
@@ -156,6 +156,40 @@ export function summarizeResponse(status: number, data: unknown, adults: number)
   };
 }
 
+/** The cheapest flight in a search answer (same price rule as lowestFare): airline, flight number, departure. */
+export function cheapestFlight(data: unknown, adults: number) {
+  const d = (data && typeof data === "object" ? data : {}) as { fares?: unknown };
+  const fares = Array.isArray(d.fares) ? d.fares as Record<string, unknown>[] : [];
+  let best: { fare: Record<string, unknown>; price: number } | null = null;
+  for (const f of fares) {
+    const price = cheapestPerAdult([f] as never, adults);
+    if (price !== null && (!best || price < best.price)) best = { fare: f, price };
+  }
+  if (!best) return null;
+  const f = best.fare;
+  const txt = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  const out = {
+    airlineCode:   txt(f.airline, 8),
+    airlineName:   txt(f.airlineName, 80),
+    flightNumber:  txt(f.flightNumber, 40),
+    departureTime: txt(f.departureTime, 40),
+    stops:         typeof f.stops === "number" && f.stops >= 0 && f.stops < 10 && f.stopsUnknown !== true ? f.stops : null,
+    fare:          best.price,
+    currency:      txt(f.currency, 3),
+  };
+  return out.airlineCode || out.airlineName || out.flightNumber ? out : null;
+}
+
+/** Saves (or replaces with the latest answer) the cheapest flight shown for a search record. */
+export async function recordSearchFlight(db: Db, tenantId: string, searchEventId: string, flight: ReturnType<typeof cheapestFlight>) {
+  if (!flight) return;
+  const row = { ...flight, fare: String(flight.fare) };
+  await db.insert(searchEventFlights).values({ searchEventId, tenantId, ...row }).onConflictDoUpdate({
+    target: searchEventFlights.searchEventId,
+    set: { ...row, updatedAt: NOW },
+  });
+}
+
 // ── Who is searching (website requests only) ─────────────────────────────────────
 
 export interface TrackingContext {
@@ -277,11 +311,14 @@ export async function linkSearchToBooking(db: Db, tenantId: string, searchEventI
         SELECT 1 FROM bookings b WHERE b.id = se.booking_id AND b.status IN ('CONFIRMED', 'TICKETED', 'REISSUED')))`);
 }
 
-/** Retention: analytics rows older than 13 months. Touches only the two analytics tables. */
+/** Retention: analytics rows older than 13 months. Touches only the analytics tables. */
 export async function purgeAnalytics(db: Db, now = new Date()) {
   const cutoff = new Date(now.getTime() - ANALYTICS_RETENTION_DAYS * 86_400_000);
   const a = await db.delete(searchEvents).where(lt(searchEvents.firstSeenAt, cutoff)).returning({ id: searchEvents.id });
   const b = await db.delete(siteVisits).where(lt(siteVisits.day, istDay(cutoff))).returning({ d: siteVisits.day });
+  // The flight shown on a search goes with its search record (table from migration 0008; skipped if not there yet).
+  await db.run(sql`DELETE FROM search_event_flights WHERE updated_at < ${cutoff.toISOString()}
+    AND search_event_id NOT IN (SELECT id FROM search_events)`).catch(() => {});
   return { searchEvents: a.length, siteVisits: b.length };
 }
 

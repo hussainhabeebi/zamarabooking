@@ -57,6 +57,13 @@
       "when": 1797300000000,
       "tag": "0007_customers_crm",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797900000000,
+      "tag": "0008_signin_history_search_flights",
+      "breakpoints": true
     }
   ]
 }

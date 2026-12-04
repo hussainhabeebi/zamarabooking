@@ -68,6 +68,9 @@ test("new customer: code by SMS, name required, account created, 365-day session
   assert.deepEqual({ ...u, phone_verified: Boolean(u.phone_verified) }, { name: "Fathima K", phone: "+919846606766", role: "CUSTOMER", phone_verified: true });
   // The code works once only.
   assert.equal((await post("/customer/otp/verify", { phone: "9846606766", code, name: "Fathima K" })).status, 401);
+  // Sign-in history: a new account is recorded as "register" (docs/crm.md).
+  const hist = (await pg.query(`SELECT s.method FROM customer_sign_ins s JOIN users u ON u.id = s.user_id WHERE u.phone = '+919846606766'`)).rows;
+  assert.deepEqual(hist.map((h: any) => h.method), ["register"]);
 });
 
 test("returning customer saved as a plain 10-digit number: signs in, number normalised", async () => {
@@ -78,6 +81,8 @@ test("returning customer saved as a plain 10-digit number: signs in, number norm
   assert.equal(d.created, false);
   assert.equal(d.customer.name, "Old Customer");
   assert.equal(d.customer.email, "old@example.com");
+  const hist = (await pg.query(`SELECT method, tenant_id FROM customer_sign_ins WHERE user_id = 'u-old'`)).rows;
+  assert.deepEqual(hist.map((h: any) => [h.method, h.tenant_id]), [["otp", T]]);
   assert.equal((await pg.query(`SELECT phone FROM users WHERE id = 'u-old'`)).rows[0].phone, "+919847012345");
 });
 
