@@ -20,7 +20,7 @@ on:
       allowed_migrations:
         description: 'deploy: the only D1 migrations allowed to be pending (space-separated file names)'
         required: false
-        default: '0006_visa.sql'
+        default: '0007_customers_crm.sql'
       api_rollback_version:
         description: 'rollback only: zamra-api version ID to restore (blank = leave the API)'
         required: false

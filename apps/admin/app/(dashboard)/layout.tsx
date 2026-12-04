@@ -4,31 +4,46 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { API, apiHeaders } from "../../lib/api";
 
-const NAV_ITEMS = [
-  { href: "/dashboard",    label: "Overview",      icon: "📊" },
-  { href: "/tenants",      label: "Tenants",       icon: "🏢" },
-  { href: "/bookings",     label: "Bookings",      icon: "📋" },
-  { href: "/tripsafe",     label: "TripSafe",      icon: "🛡️" },
-  { href: "/agents",       label: "Agents",        icon: "👥" },
-  { href: "/leadvyne-agencies", label: "Leadvyne agencies", icon: "💬" },
-  { href: "/agent-requests", label: "Agent requests", icon: "📨" },
-  { href: "/wallet-recharges", label: "Wallet recharges", icon: "🏦" },
-  { href: "/visa",         label: "Visa",          icon: "🛂" },
-  { href: "/agent-program", label: "Agent programme", icon: "🏅" },
-  { href: "/suppliers",    label: "Suppliers",     icon: "🔌" },
-  { href: "/manual-fares", label: "Manual fares",  icon: "🗂️" },
-  { href: "/finance",      label: "Finance",       icon: "💰" },
-  { href: "/analytics",    label: "Analytics",     icon: "📈" },
-  { href: "/markup",       label: "Markup",        icon: "🏷️" },
-  { href: "/customer-wallets", label: "Wallets",   icon: "👛" },
-  { href: "/cancellations", label: "Cancellations", icon: "↩️" },
-  { href: "/support",      label: "Support",       icon: "🛟" },
-  { href: "/integrations", label: "Integrations",  icon: "⚙️" },
-  { href: "/api-keys",     label: "API Keys",      icon: "🔑" },
-  { href: "/settings",     label: "Settings",      icon: "🔧" },
-  { href: "/supplier-logs", label: "API Logs",     icon: "📡" },
-  { href: "/users",        label: "Users & staff", icon: "🧑‍💼" },
+// Grouped by how often they are used: daily work first, set-up last (docs/crm.md).
+const NAV_GROUPS: { title: string; items: { href: string; label: string; icon: string }[] }[] = [
+  { title: "Daily work", items: [
+    { href: "/dashboard",    label: "Today",         icon: "📊" },
+    { href: "/leads",        label: "Leads",         icon: "🔥" },
+    { href: "/customers",    label: "Customers",     icon: "🧑" },
+    { href: "/bookings",     label: "Bookings",      icon: "📋" },
+    { href: "/cancellations", label: "Cancellations", icon: "↩️" },
+    { href: "/support",      label: "Support",       icon: "🛟" },
+    { href: "/visa",         label: "Visa",          icon: "🛂" },
+  ] },
+  { title: "Reports", items: [
+    { href: "/analytics",    label: "Analytics",     icon: "📈" },
+    { href: "/finance",      label: "Finance",       icon: "💰" },
+  ] },
+  { title: "Agents", items: [
+    { href: "/agents",       label: "Agents",        icon: "👥" },
+    { href: "/agent-requests", label: "Agent requests", icon: "📨" },
+    { href: "/wallet-recharges", label: "Wallet recharges", icon: "🏦" },
+    { href: "/leadvyne-agencies", label: "Leadvyne agencies", icon: "💬" },
+    { href: "/agent-program", label: "Agent programme", icon: "🏅" },
+    { href: "/customer-wallets", label: "Wallets",   icon: "👛" },
+  ] },
+  { title: "Fares & suppliers", items: [
+    { href: "/markup",       label: "Markup",        icon: "🏷️" },
+    { href: "/manual-fares", label: "Manual fares",  icon: "🗂️" },
+    { href: "/suppliers",    label: "Suppliers",     icon: "🔌" },
+    { href: "/tripsafe",     label: "TripSafe",      icon: "🛡️" },
+    { href: "/supplier-logs", label: "API Logs",     icon: "📡" },
+  ] },
+  { title: "Set-up", items: [
+    { href: "/users",        label: "Users & staff", icon: "🧑‍💼" },
+    { href: "/activity",     label: "Activity log",  icon: "🕘" },
+    { href: "/settings",     label: "Settings",      icon: "🔧" },
+    { href: "/integrations", label: "Integrations",  icon: "⚙️" },
+    { href: "/api-keys",     label: "API Keys",      icon: "🔑" },
+    { href: "/tenants",      label: "Tenants",       icon: "🏢" },
+  ] },
 ];
+const NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 
 // Staff see only the pages of the sections ticked for them (the API enforces it too).
 const SECTION_OF: Record<string, string> = {
@@ -36,7 +51,7 @@ const SECTION_OF: Record<string, string> = {
   "/agents": "agents", "/leadvyne-agencies": "agents",
   "/agent-requests": "agent_requests", "/wallet-recharges": "wallet_recharges",
   "/customer-wallets": "customer_wallets", "/support": "support", "/finance": "finance", "/supplier-logs": "logs",
-  "/manual-fares": "manual_fares", "/analytics": "analytics", "/visa": "visa",
+  "/manual-fares": "manual_fares", "/analytics": "analytics", "/visa": "visa", "/customers": "customers", "/leads": "customers",
 };
 type AdminMe = { user: { name: string | null; email: string | null }; role: string; roleLabel: string; fullAccess: boolean; sections: string[]; canManageUsers: boolean };
 
@@ -246,17 +261,25 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
           </div>
 
           <div className="admin-nav">
-            <div className="admin-nav-section-title">Platform</div>
-            {navItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`admin-nav-link${isActive(item.href) ? " active" : ""}`}
-              >
-                <span className="admin-nav-link-icon">{item.icon}</span>
-                {item.label}
-              </Link>
-            ))}
+            {NAV_GROUPS.map((g) => {
+              const items = g.items.filter((i) => allowed(i.href));
+              if (!items.length) return null;
+              return (
+                <div key={g.title}>
+                  <div className="admin-nav-section-title">{g.title}</div>
+                  {items.map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`admin-nav-link${isActive(item.href) ? " active" : ""}`}
+                    >
+                      <span className="admin-nav-link-icon">{item.icon}</span>
+                      {item.label}
+                    </Link>
+                  ))}
+                </div>
+              );
+            })}
           </div>
 
           <div className="admin-sidebar-footer">
