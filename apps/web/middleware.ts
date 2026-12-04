@@ -1,6 +1,6 @@
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
 import { VISITOR_COOKIE, VISITOR_MAX_AGE, VISIT_DAY_COOKIE, isBot, isPrefetch, isUuid, istDay, optedOut, serverTracking } from "./app/lib/visitor";
-import { CUSTOMER_SIGN_IN_REQUIRED } from "./app/lib/features";
+import { CUSTOMER_SIGN_IN_REQUIRED, SIGN_IN_METHOD } from "./app/lib/features";
 import { ENTRY_COOKIE, SESSION_COOKIE, signInRedirect } from "./app/lib/login-gate";
 
 export function middleware(request: NextRequest, event?: NextFetchEvent) {
@@ -8,7 +8,10 @@ export function middleware(request: NextRequest, event?: NextFetchEvent) {
   if (CUSTOMER_SIGN_IN_REQUIRED && request.method === "GET") {
     const { pathname, search } = request.nextUrl;
     if (pathname === "/signup") return NextResponse.redirect(new URL(`/login${search}`, request.url));
-    const signedIn = Boolean(request.cookies.get(SESSION_COOKIE)?.value || request.cookies.get(ENTRY_COOKIE)?.value);
+    // The name + mobile "entry" cookie only counts while that is the sign-in method; with OTP sign-in a real
+    // session (code or email) is needed, so earlier name + mobile visitors see the OTP page once.
+    const entered = SIGN_IN_METHOD === "mobile" && Boolean(request.cookies.get(ENTRY_COOKIE)?.value);
+    const signedIn = Boolean(request.cookies.get(SESSION_COOKIE)?.value) || entered;
     const to = signInRedirect(pathname, search, signedIn);
     if (to) return NextResponse.redirect(new URL(to, request.url));
   }
