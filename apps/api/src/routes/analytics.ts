@@ -18,7 +18,7 @@ import { Hono, type Context, type Next } from "hono";
 import type { Env, Variables } from "../types.js";
 import { optionalAgentId } from "../lib/agent-markup.js";
 import {
-  getAnalyticsSettings, isUuid, itineraryOf, linkSearchToBooking, markFareSelected, recordSearchEvent, recordSiteVisit,
+  cheapestFlight, getAnalyticsSettings, isUuid, itineraryOf, linkSearchToBooking, markFareSelected, recordSearchEvent, recordSearchFlight, recordSiteVisit,
   searchEventFor, summarizeResponse, trackingContext, type ClientTracking,
 } from "../lib/search-analytics.js";
 import { recordReferralClick } from "../lib/referral.js";
@@ -55,6 +55,7 @@ export async function trackSearch(c: C, next: Next) {
     background(c, "record search", async () => {
       const data = await copy.json().catch(() => null);
       await recordSearchEvent(c.get("db"), p.ctx, p.it, p.ev, summarizeResponse(copy.status, data, p.it.adults), p.currency);
+      if (copy.status < 400) await recordSearchFlight(c.get("db"), p.ctx.tenantId, p.ev.id, cheapestFlight(data, p.it.adults));
     });
   } catch (err) {
     console.error("[search-analytics] after search", err);

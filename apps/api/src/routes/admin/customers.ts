@@ -25,6 +25,7 @@ import type { Env, Variables } from "../../types.js";
 import { audit } from "../../lib/agent-program.js";
 import type { FareAlert } from "../../lib/fare-insights.js";
 import { fareDropDetails } from "./analytics.js";
+import { signInLabel } from "../../lib/sign-ins.js";
 import {
   ACTIVITY_KINDS, LEAD_STATUSES, LEAD_STATUS_KEYS, OPEN_STATUSES, PAID_BOOKING, addActivity, assignOpenLeads, customerCode,
   ensureCustomerNumbers, getLeadRules, isOpenStatus, parseCustomerCode, runLeadRulesForTenant, salesStaff, saveLeadRules,
@@ -159,6 +160,15 @@ customersAdminRoutes.get("/:ref", async (c) => {
       WHERE l.tenant_id = ${tenantId} AND l.user_id = ${u.id} LIMIT 1`),
   ]);
   const lead = leadRows[0] ? leadOut(leadRows[0]) : null;
+  // Tables from migration 0008: read separately so the profile still opens if they are not there yet.
+  const [flightRows, signInRows] = await Promise.all([
+    searches.length ? db.all<any>(sql`SELECT f.search_event_id, f.airline_code, f.airline_name, f.flight_number, f.departure_time, f.stops
+      FROM search_event_flights f JOIN search_events se ON se.id = f.search_event_id
+      WHERE se.tenant_id = ${tenantId} AND se.user_id = ${u.id}`).catch(() => []) : Promise.resolve([]),
+    db.all<any>(sql`SELECT method, device, country, created_at FROM customer_sign_ins
+      WHERE tenant_id = ${tenantId} AND user_id = ${u.id} ORDER BY created_at DESC LIMIT 100`).catch(() => []),
+  ]);
+  const flightOf = new Map<string, any>(flightRows.map((f: any) => [f.search_event_id, f]));
   const fareAlerts = await customerFareAlerts(c, tenantId, phone, email);
   const history = lead ? await activities(db, lead.id) : [];
 
@@ -188,7 +198,9 @@ customersAdminRoutes.get("/:ref", async (c) => {
       passengers: Number(s.adults) + Number(s.children) + Number(s.infants), cabin: s.cabin_class, outcome: s.outcome, results: Number(s.result_count),
       lowestFare: s.lowest_fare === null ? null : Number(s.lowest_fare), currency: s.currency, times: Number(s.repeat_count),
       firstSeenAt: s.first_seen_at, lastSeenAt: s.last_seen_at, selectedFare: !!s.fare_selected_at, bookingId: s.booking_id, device: s.device,
+      flight: flightOut(flightOf.get(s.id)),
     })),
+    signIns: signInRows.map((r: any) => ({ method: r.method, label: signInLabel(r.method), device: r.device, country: r.country, at: r.created_at })),
     bookings: bookings.map(bookingOut),
     whatsapp: whatsapp.map((w) => ({ category: w.category, template: w.template, status: w.status, error: w.error, bookingId: w.booking_id, at: w.created_at })),
     emails: emails.map((e) => ({ subject: e.subject, category: e.category, status: e.status, error: e.error, at: e.created_at })),
@@ -199,6 +211,13 @@ customersAdminRoutes.get("/:ref", async (c) => {
     lead, history, fareAlerts,
   });
 });
+
+/** The cheapest flight a search showed (search_event_flights), or null when it wasn't recorded. */
+function flightOut(f: any) {
+  if (!f) return null;
+  return { airline: f.airline_name ?? f.airline_code ?? null, airlineCode: f.airline_code ?? null, flightNumber: f.flight_number ?? null,
+    departureTime: f.departure_time ?? null, stops: f.stops === null || f.stops === undefined ? null : Number(f.stops) };
+}
 
 /** The customer's fare alerts (KV, matched by mobile / email) with the current fare and the difference. */
 async function customerFareAlerts(c: C, tenantId: string, phone: string | null, email: string | null) {

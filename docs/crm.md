@@ -22,7 +22,8 @@ Duplicate accounts are prevented by the verified mobile number (one account per 
 
 Details and verification, sign-up method, registration and last sign-in, preferences (WhatsApp agreement,
 currency, language), lead status and follow-up history, routes searched most, every search (route, date,
-passengers, lowest fare shown, how many times, booked or not), bookings (airline, flight number, passenger,
+passengers, lowest fare shown with its airline and flight number, how many times, booked or not), sign-in
+history (when, how, device type, country), bookings (airline, flight number, passenger,
 amount, PNR, status, paid or not), enquiries (support and visa), WhatsApp and email messages sent.
 
 ## Bookings (Admin → Bookings)
@@ -85,10 +86,21 @@ Database: `packages/db/drizzle/d1/0007_customers_crm.sql` (new tables only, plus
 customers). API + Admin through **Release - API + Admin from main** with `allowed_migrations=0007_customers_crm.sql`.
 Rollback: redeploy the previous API / Admin versions; the three new tables can stay (nothing else reads them).
 
+## Sign-in history and search flights (migration 0008)
+
+- `customer_sign_ins`: one row each time a customer signs in on the website: method (`otp` mobile code,
+  `password`, `register` new account, `password_reset`, `social:<provider>`), device type (mobile / tablet /
+  desktop) and country (Cloudflare). No IP address or browser details. Recorded from this release onwards;
+  earlier sign-ins are not known. Writing it never stops a sign-in.
+- `search_event_flights`: for each search record, the airline, flight number, departure time and stops of the
+  cheapest fare shown (the same fare as "lowest fare shown"). A repeat of the same search that day replaces it
+  with the latest answer. Only searches recorded while search tracking is on (Admin → Analytics). Deleted with
+  its search record after 13 months.
+- Release: `allowed_migrations=0008_signin_history_search_flights.sql`. Rollback: redeploy the previous API /
+  Admin versions; the two tables can stay (nothing else reads them).
+
 ## Not in this release
 
 - Automatic WhatsApp messages to Hot leads (needs an approved marketing template and the customer's agreement).
-- Airline / flight number on search records (searches store the lowest fare only; bookings show airline and flight).
 - Fare-drop matching by airline / flight / baggage / fare conditions (needs extra Akbar searches; to be agreed with Akbar).
-- Sign-in history (only registration date and last sign-in are kept).
 - Separate "Sales manager / Booking staff…" role names in the database: roles are section presets.

@@ -8,6 +8,7 @@ import { users, socialAuthChallenges } from "@zamrabooking/db/schema";
 import { hashProof, verifySocialIdentity, type SocialProvider } from "../lib/social-identity.js";
 import type { Env, Variables } from "../types.js";
 import { saveCustomerSession } from "../lib/customer-session.js";
+import { recordSignIn } from "../lib/sign-ins.js";
 
 export const socialAuthRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 const providerSchema = z.enum(["google", "apple"]);
@@ -118,5 +119,6 @@ socialAuthRoutes.post("/complete", zValidator("json", z.object({
     .sign(new TextEncoder().encode(c.env.JWT_SECRET));
   await saveCustomerSession(c.env.SESSIONS_KV, user.id, tenantId, sessionId, 86400);
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+  await recordSignIn(db, tenantId, user.id, `social:${body.provider}`, c.req);   // never throws
   return c.json({ token, expiresIn: 86400, customer: { name: user.name, email: user.email } });
 });

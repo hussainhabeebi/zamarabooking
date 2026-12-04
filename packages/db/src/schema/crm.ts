@@ -58,3 +58,32 @@ export const leadActivities = pgTable("lead_activities", {
   leadIdx:  index("lead_activities_lead_idx").on(t.leadId, t.createdAt),
   staffIdx: index("lead_activities_staff_idx").on(t.tenantId, t.staffId, t.createdAt),
 }));
+
+// Sign-in history and search flights (migration 0008_signin_history_search_flights.sql, docs/crm.md).
+//   customer_sign_ins     one row per customer sign-in: method (otp_whatsapp, otp_sms, password, register,
+//                         password_reset, social:google…), device type and country. No IP address.
+//   search_event_flights  the cheapest flight a search showed (one row per search_events row, latest answer)
+export const customerSignIns = pgTable("customer_sign_ins", {
+  id:        text("id").primaryKey(),
+  tenantId:  text("tenant_id").notNull(),
+  userId:    text("user_id").notNull(),
+  method:    text("method").notNull(),
+  device:    text("device"),
+  country:   text("country"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+}, (t) => ({
+  userIdx: index("customer_sign_ins_user_idx").on(t.tenantId, t.userId, t.createdAt),
+}));
+
+export const searchEventFlights = pgTable("search_event_flights", {
+  searchEventId: text("search_event_id").primaryKey(),
+  tenantId:      text("tenant_id").notNull(),
+  airlineCode:   text("airline_code"),
+  airlineName:   text("airline_name"),
+  flightNumber:  text("flight_number"),
+  departureTime: text("departure_time"),
+  stops:         integer("stops"),
+  fare:          decimal("fare", { precision: 14, scale: 2 }),
+  currency:      text("currency"),
+  updatedAt:     timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
+});
