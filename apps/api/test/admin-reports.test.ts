@@ -34,7 +34,7 @@ before(async () => {
 
 test("fare alert subscribers: per route, contacts masked for staff without Bookings", async () => {
   const d = await (await get("/fare-alerts")).json() as any;
-  assert.deepEqual(d.summary, { active: 1, created: 1, whatsapp: 1, email: 0, push: 0, notified: 1 });
+  assert.deepEqual(d.summary, { active: 1, created: 1, whatsapp: 1, email: 0, push: 0, notified: 1, droppedNow: 0 });
   assert.equal(d.routes[0].alerts, 1);
   assert.equal(d.rows[0].phone, "+919847012345");
   const staff = await (await get("/fare-alerts", "STAFF")).json() as any;

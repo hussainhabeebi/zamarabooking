@@ -34,6 +34,9 @@ export const bookingsAdminRoutes = new Hono<{ Bindings: Env; Variables: Variable
 
 // TENANT_ADMIN sees only their tenant's bookings
 // SUPER_ADMIN sees all bookings; optionally filtered by ?tenantId=
+// Filters (docs/crm.md): status, pnr, q (booking ID, PNR, ZB customer number, mobile, email or passenger name),
+// origin, destination, from / to (travel date YYYY-MM-DD), payment=paid|unpaid. Each row also carries
+// customerId (ZB…), leadPassenger, airline, flightNumber and paymentStatus (latest payment).
 bookingsAdminRoutes.get("/", async (c) => {
   const db             = c.get("db");
   const role           = c.get("userRole");
@@ -42,24 +45,76 @@ bookingsAdminRoutes.get("/", async (c) => {
     : c.get("tenantId");        // mandatory for TENANT_ADMIN
 
   const status  = c.req.query("status");
-  const pnr     = c.req.query("pnr");
-  const limit   = Math.min(parseInt(c.req.query("limit") ?? "50"), 200);
-  const offset  = parseInt(c.req.query("offset") ?? "0");
+  const pnr     = c.req.query("pnr")?.trim();
+  const q       = (c.req.query("q") ?? "").trim().slice(0, 80);
+  const iata    = (v: string | undefined) => (v && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
+  const origin  = iata(c.req.query("origin"));
+  const dest    = iata(c.req.query("destination"));
+  const day     = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const from    = day(c.req.query("from"));
+  const to      = day(c.req.query("to"));
+  const payment = c.req.query("payment");
+  const limit   = Math.min(Math.max(parseInt(c.req.query("limit") ?? "50") || 50, 1), 200);
+  const offset  = Math.max(parseInt(c.req.query("offset") ?? "0") || 0, 0);
 
   const conditions = [];
   if (filterTenantId) conditions.push(eq(bookings.tenantId, filterTenantId));
   if (status)         conditions.push(eq(bookings.status, status as "CONFIRMED"));
-  if (pnr)            conditions.push(eq(bookings.pnr, pnr));
+  if (pnr)            conditions.push(eq(bookings.pnr, pnr.toUpperCase()));
+  if (origin)         conditions.push(eq(bookings.origin, origin));
+  if (dest)           conditions.push(eq(bookings.destination, dest));
+  if (from)           conditions.push(sql`substr(${bookings.departureDate}, 1, 10) >= ${from}`);
+  if (to)             conditions.push(sql`substr(${bookings.departureDate}, 1, 10) <= ${to}`);
+  const paidSql = sql`EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = ${bookings.id} AND p.status IN ('SUCCESS','PARTIAL_REFUND','REFUNDED'))`;
+  if (payment === "paid")   conditions.push(paidSql);
+  if (payment === "unpaid") conditions.push(sql`NOT ${paidSql}`);
+  if (q) {
+    const like = `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    const digits = q.replace(/\D/g, "");
+    const zb = /^\s*(?:zb\s*-?\s*)?(\d{5,9})\s*$/i.exec(q);
+    const parts = [
+      sql`${bookings.id} = ${q}`, sql`${bookings.id} LIKE ${q.toLowerCase() + "%"}`, sql`upper(${bookings.pnr}) = ${q.toUpperCase()}`,
+      sql`lower(${bookings.contactEmail}) = ${q.toLowerCase()}`,
+      sql`EXISTS (SELECT 1 FROM booking_passengers bp WHERE bp.booking_id = ${bookings.id} AND (bp.first_name || ' ' || bp.last_name) LIKE ${like} ESCAPE '\\')`,
+    ];
+    if (digits.length >= 6) parts.push(sql`${bookings.contactPhone} LIKE ${"%" + digits.slice(-10)}`);
+    if (zb) parts.push(sql`${bookings.userId} IN (SELECT cn.user_id FROM customer_numbers cn WHERE cn.customer_no = ${Number(zb[1])})`);
+    conditions.push(or(...parts)!);
+  }
+  const where = conditions.length ? and(...conditions) : undefined;
 
-  const rows = await db
-    .select()
-    .from(bookings)
-    .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(desc(bookings.createdAt))
-    .limit(limit)
-    .offset(offset);
+  const [rows, [{ total }]] = await Promise.all([
+    db.select().from(bookings).where(where).orderBy(desc(bookings.createdAt)).limit(limit).offset(offset),
+    db.select({ total: sql<number>`count(*)`.mapWith(Number) }).from(bookings).where(where),
+  ]);
 
-  return c.json({ bookings: rows, total: rows.length });
+  // Customer number, first passenger, airline / flight and latest payment status for the rows shown.
+  const extra = new Map<string, { customer_no: number | null; lead_passenger: string | null; payment_status: string | null; paid: number }>();
+  if (rows.length) {
+    const ids = sql.join(rows.map((r) => sql`${r.id}`), sql`, `);
+    const ex = await (db as unknown as { all: <T>(q: unknown) => Promise<T[]> }).all<{ id: string; customer_no: number | null; lead_passenger: string | null; payment_status: string | null; paid: number }>(sql`
+      SELECT b.id, cn.customer_no,
+        (SELECT p.first_name || ' ' || p.last_name FROM booking_passengers p WHERE p.booking_id = b.id ORDER BY p.rowid LIMIT 1) AS lead_passenger,
+        (SELECT pay.status FROM payments pay WHERE pay.booking_id = b.id ORDER BY pay.created_at DESC LIMIT 1) AS payment_status,
+        EXISTS (SELECT 1 FROM payments pay WHERE pay.booking_id = b.id AND pay.status IN ('SUCCESS','PARTIAL_REFUND','REFUNDED')) AS paid
+      FROM bookings b LEFT JOIN customer_numbers cn ON cn.user_id = b.user_id
+      WHERE b.id IN (${ids})`);
+    for (const e of ex) extra.set(e.id, e);
+  }
+  const out = rows.map((r) => {
+    const e = extra.get(r.id);
+    const fd = (r.flightData ?? {}) as Record<string, unknown>;
+    return {
+      ...r,
+      customerId: e?.customer_no ? `ZB${e.customer_no}` : null,
+      leadPassenger: e?.lead_passenger ?? null,
+      airline: (fd.airlineName ?? fd.airline ?? null) as string | null,
+      flightNumber: (fd.flightNumber ?? null) as string | null,
+      paymentStatus: e?.payment_status ?? null,
+      paid: !!Number(e?.paid ?? 0),
+    };
+  });
+  return c.json({ bookings: out, total });
 });
 
 // Force status override (admin only, audit-logged)

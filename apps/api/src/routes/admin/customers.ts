@@ -4,7 +4,7 @@
 // rules and the staff activity log are full admins only. Every change to a lead is written to the lead's
 // history (lead_activities) and to the audit log.
 //
-// GET   /api/admin/customers                 ?q (ZB number, name, mobile, email)&page
+// GET   /api/admin/customers                 ?q (ZB number, name, mobile, email)&segment&origin&destination&page
 // GET   /api/admin/customers/:ref            one profile (ref = ZB10001 or the account id)
 // GET   /api/admin/leads                     ?status&assigned=me|none|<staffId>&due=1&q&page
 // GET   /api/admin/leads/summary             counts for the dashboard
@@ -23,6 +23,8 @@ import { z } from "zod";
 import { sql, type SQL } from "drizzle-orm";
 import type { Env, Variables } from "../../types.js";
 import { audit } from "../../lib/agent-program.js";
+import type { FareAlert } from "../../lib/fare-insights.js";
+import { fareDropDetails } from "./analytics.js";
 import {
   ACTIVITY_KINDS, LEAD_STATUSES, LEAD_STATUS_KEYS, OPEN_STATUSES, PAID_BOOKING, addActivity, assignOpenLeads, customerCode,
   ensureCustomerNumbers, getLeadRules, isOpenStatus, parseCustomerCode, runLeadRulesForTenant, salesStaff, saveLeadRules,
@@ -57,13 +59,43 @@ function customerSearch(q: string): SQL {
   return sql`(${sql.join(parts, sql` OR `)})`;
 }
 
+/**
+ * Customer list filters (docs/crm.md):
+ *   segment=booked        has a paid booking
+ *   segment=not_booked    searched (with results) but never paid for a booking
+ *   segment=unbooked_many 2+ different searches (route + date) with results and no paid booking
+ *   segment=same_fare     searched the same route + date 3+ times without a paid booking
+ *   origin / destination  searched or booked from / to this airport (3 letters)
+ */
+function customerFilters(c: C): SQL {
+  const parts: SQL[] = [];
+  const paid = sql`EXISTS (SELECT 1 FROM bookings b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND ${PAID_BOOKING("b")})`;
+  const searched = (extra: SQL = sql``) => sql`EXISTS (SELECT 1 FROM search_events se WHERE se.tenant_id = u.tenant_id AND se.user_id = u.id AND se.outcome = 'RESULTS' ${extra})`;
+  switch (c.req.query("segment")) {
+    case "booked": parts.push(paid); break;
+    case "not_booked": parts.push(sql`${searched()} AND NOT ${paid}`); break;
+    case "unbooked_many": parts.push(sql`NOT ${paid} AND (SELECT COUNT(*) FROM search_events se WHERE se.tenant_id = u.tenant_id AND se.user_id = u.id AND se.outcome = 'RESULTS') >= 2`); break;
+    case "same_fare": parts.push(sql`NOT ${paid} AND EXISTS (SELECT 1 FROM search_events se WHERE se.tenant_id = u.tenant_id AND se.user_id = u.id
+      GROUP BY se.origin, se.destination, se.departure_date HAVING SUM(se.repeat_count) >= 3)`); break;
+  }
+  const iata = (v: string | undefined) => (v && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
+  const o = iata(c.req.query("origin")), d = iata(c.req.query("destination"));
+  if (o || d) {
+    const se = sql.join([o ? sql`se.origin = ${o}` : null, d ? sql`se.destination = ${d}` : null].filter(Boolean) as SQL[], sql` AND `);
+    const bk = sql.join([o ? sql`b.origin = ${o}` : null, d ? sql`b.destination = ${d}` : null].filter(Boolean) as SQL[], sql` AND `);
+    parts.push(sql`(EXISTS (SELECT 1 FROM search_events se WHERE se.tenant_id = u.tenant_id AND se.user_id = u.id AND ${se})
+      OR EXISTS (SELECT 1 FROM bookings b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND ${bk}))`);
+  }
+  return parts.length ? sql`AND ${sql.join(parts, sql` AND `)}` : sql``;
+}
+
 // ── Customers ───────────────────────────────────────────────────────────────────────────────────
 
 customersAdminRoutes.get("/", async (c) => {
   const db = dbOf(c), tenantId = c.get("tenantId"), page = pageOf(c);
   await ensureCustomerNumbers(db, tenantId);
   const q = (c.req.query("q") ?? "").trim().slice(0, 80);
-  const where = sql`u.tenant_id = ${tenantId} AND u.role = 'CUSTOMER' ${q ? sql`AND ${customerSearch(q)}` : sql``}`;
+  const where = sql`u.tenant_id = ${tenantId} AND u.role = 'CUSTOMER' ${q ? sql`AND ${customerSearch(q)}` : sql``} ${customerFilters(c)}`;
   const [{ total }] = await db.all<{ total: number }>(sql`SELECT COUNT(*) AS total FROM users u LEFT JOIN customer_numbers cn ON cn.user_id = u.id WHERE ${where}`);
   const rows = await db.all<any>(sql`
     SELECT u.id, cn.customer_no, u.name, u.phone, u.email, u.phone_verified, u.email_verified, u.is_active, u.created_at, u.last_login_at,
@@ -127,6 +159,7 @@ customersAdminRoutes.get("/:ref", async (c) => {
       WHERE l.tenant_id = ${tenantId} AND l.user_id = ${u.id} LIMIT 1`),
   ]);
   const lead = leadRows[0] ? leadOut(leadRows[0]) : null;
+  const fareAlerts = await customerFareAlerts(c, tenantId, phone, email);
   const history = lead ? await activities(db, lead.id) : [];
 
   // Searches per route + travel date (how often they came back to the same fare).
@@ -163,9 +196,40 @@ customersAdminRoutes.get("/:ref", async (c) => {
       ...enquiries.map((e) => ({ kind: "Support", id: e.id, title: e.type, detail: e.message, status: e.status, at: e.created_at, bookingId: e.booking_id })),
       ...visas.map((v) => ({ kind: "Visa", id: v.id, title: v.reference, detail: safeServiceName(v.service), status: v.status, at: v.created_at, bookingId: null })),
     ].sort((a, b) => String(b.at).localeCompare(String(a.at))),
-    lead, history,
+    lead, history, fareAlerts,
   });
 });
+
+/** The customer's fare alerts (KV, matched by mobile / email) with the current fare and the difference. */
+async function customerFareAlerts(c: C, tenantId: string, phone: string | null, email: string | null) {
+  if (!phone && !email) return [];
+  const mine: FareAlert[] = [];
+  try {
+    const kv = c.env.FARE_CACHE_KV;
+    let cursor: string | undefined, read = 0;
+    do {
+      const page = await kv.list({ prefix: `falert:${tenantId}:`, cursor, limit: 1000 });
+      for (const { name } of page.keys) {
+        const a = await kv.get(name, "json").catch(() => null) as FareAlert | null;
+        if (a && ((phone && a.phone === phone) || (email && a.email?.toLowerCase() === email.toLowerCase()))) mine.push(a);
+      }
+      read += page.keys.length;
+      cursor = page.list_complete || read >= 5000 ? undefined : page.cursor;
+    } while (cursor);
+  } catch { return []; }
+  if (!mine.length) return [];
+  const d = await fareDropDetails(dbOf(c) as never, tenantId, mine);
+  return mine.sort((a, b) => b.createdAt - a.createdAt).map((a) => {
+    const cur = d.current.get(`${a.origin}-${a.destination}-${a.date}-${a.currency}`) ?? null;
+    const prev = a.seenPrice ?? null;
+    return {
+      id: a.id, createdAt: new Date(a.createdAt).toISOString(), origin: a.origin, destination: a.destination, travelDate: a.date, currency: a.currency,
+      previousFare: prev, currentFare: cur?.price ?? null, difference: prev !== null && cur ? Math.round(prev - cur.price) : null,
+      targetPrice: a.targetPrice, notifications: a.notifications, lastNotifiedPrice: a.lastPrice,
+      channels: [a.phone && "WhatsApp", a.email && "Email", a.push && "Push"].filter(Boolean),
+    };
+  });
+}
 
 function safeServiceName(s: unknown) {
   try { const o = typeof s === "string" ? JSON.parse(s) : s; return o?.name ? `${o.country ?? ""} ${o.name}`.trim() : null; } catch { return null; }

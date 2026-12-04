@@ -25,6 +25,25 @@ currency, language), lead status and follow-up history, routes searched most, ev
 passengers, lowest fare shown, how many times, booked or not), bookings (airline, flight number, passenger,
 amount, PNR, status, paid or not), enquiries (support and visa), WhatsApp and email messages sent.
 
+## Bookings (Admin → Bookings)
+
+Search by booking ID, PNR, ZB customer ID, mobile, email or passenger name; filter by status, paid / not
+paid, from / to airport and travel dates. Columns: booking ID, customer ID, passenger, route, airline and
+flight number, travel date, amount, payment status, booking status, PNR. 50 per page.
+
+## Fare drops
+
+Admin → Analytics → Fare alerts shows, for each alert: customer (ZB ID), previous fare (when the alert was
+set), current fare, difference, messages sent and the latest WhatsApp status. The customer profile has a
+**Fare alerts** tab with the same numbers. "Current fare" is the latest lowest fare per adult seen for the
+same route, travel date and currency (customer searches and the 4-hourly re-check, `fare_history`). It is
+not matched by airline, flight, baggage or fare conditions; that would need extra Akbar searches.
+
+## Customer filters (Admin → Customers)
+
+Booked before · Searched, never booked · Several searches, no booking · Keeps checking the same fare
+(same route + date 3+ times) · From / interested in an airport (searched or booked).
+
 ## Leads (Admin → Leads)
 
 Statuses: New lead, Interested, Hot lead, Follow-up required, Price negotiation, Booked, Not interested,
@@ -70,4 +89,6 @@ Rollback: redeploy the previous API / Admin versions; the three new tables can s
 
 - Automatic WhatsApp messages to Hot leads (needs an approved marketing template and the customer's agreement).
 - Airline / flight number on search records (searches store the lowest fare only; bookings show airline and flight).
+- Fare-drop matching by airline / flight / baggage / fare conditions (needs extra Akbar searches; to be agreed with Akbar).
+- Sign-in history (only registration date and last sign-in are kept).
 - Separate "Sales manager / Booking staff…" role names in the database: roles are section presets.
