@@ -14,6 +14,7 @@ export const CUSTOMER_SIGN_IN_REQUIRED = true;
 // How the sign-in page signs visitors in (client's choice, Nov 2026):
 //   "mobile" — name + mobile number only, no code (a visitor record, not an account; POST /api/auth/customer/enter)
 //   "otp"    — mobile number + one-time code by WhatsApp (template set in Admin) or SMS when a provider is set up.
-// Back to "mobile" (Dec 2026): WhatsApp codes were not delivered. Test OTP privately at /login?new=1&otp=1 before switching again.
-export const SIGN_IN_METHOD: "mobile" | "otp" = "mobile";
+// "otp" again (4 Dec 2026): codes were blocked by a missing payment method on the WhatsApp account; fixed and
+// a code was received at /login?new=1&otp=1. To roll back, set this to "mobile".
+export const SIGN_IN_METHOD: "mobile" | "otp" = "otp";
 
