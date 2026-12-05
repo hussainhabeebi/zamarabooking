@@ -46,9 +46,10 @@ export function readFlight(f: any): ScheduledFlight | null {
   };
 }
 
-export function aeroDataBox(apiKey: string, host = "aerodatabox.p.rapidapi.com", fetchImpl: typeof fetch = fetch): ScheduleClient {
+export function aeroDataBox(apiKey: string, host = "aerodatabox.p.rapidapi.com", fetchImpl?: typeof fetch): ScheduleClient {
+  const send = (input: string, init?: RequestInit) => (fetchImpl ? fetchImpl(input, init) : fetch(input, init));   // plain call (Workers)
   const get = async (path: string) => {
-    const res = await fetchImpl(`https://${host}${path}`, { headers: { "X-RapidAPI-Key": apiKey, "X-RapidAPI-Host": host, Accept: "application/json" } });
+    const res = await send(`https://${host}${path}`, { headers: { "X-RapidAPI-Key": apiKey, "X-RapidAPI-Host": host, Accept: "application/json" } });
     if (res.status === 204 || res.status === 404) return null;
     const text = await res.text();
     if (!res.ok) throw new Error(`Flight schedule API: HTTP ${res.status} ${text.slice(0, 200)}`);
