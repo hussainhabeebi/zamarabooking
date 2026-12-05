@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { manualFares } from "@zamrabooking/db/schema";
 import { AkbarError, normalizeAkbarSearch, PoomasAdapter, searchTui } from "@zamrabooking/suppliers";
 import type { Env, Variables } from "../../types.js";
@@ -270,9 +270,12 @@ flightSourcesAdminRoutes.put("/group-sheet", zValidator("json", z.object({
   autoPublish:  z.boolean(),
   flightCheck:  z.boolean(),
   defaultSeats: z.number().int().min(0).max(999),
+  infantFareMode:  z.enum(["free", "fixed", "percent"]).optional(),
+  infantFareValue: z.number().min(0).max(1_000_000).optional(),
 })), async (c) => {
   fullAdminOnly(c.get("userRole"));
   const body = c.req.valid("json");
+  if (body.infantFareMode === "percent" && (body.infantFareValue ?? 0) > 100) return c.json({ error: "The infant fare can be at most 100% of the adult fare." }, 400);
   if (body.sheetUrl && !sheetRef(body.sheetUrl)) return c.json({ error: "Paste the Google Sheets link of the tab (https://docs.google.com/spreadsheets/d/…/edit?gid=…)." }, 400);
   const tenantId = c.get("tenantId");
   const saved = await getGroupSheetSettings(c.env, tenantId);
@@ -364,7 +367,7 @@ flightSourcesAdminRoutes.put("/manual/fares/:id", zValidator("json", fareBody), 
   if (before.source === "GROUP_SHEET") {
     const [row] = await db.update(manualFares).set({
       isPublished: fare.isPublished, isActive: fare.isActive, title: fare.title, description: fare.description,
-      minPax: fare.minPax, maxPax: fare.maxPax, childFare: fare.childFare, infantFare: fare.infantFare,
+      minPax: fare.minPax, maxPax: fare.maxPax, childFare: fare.childFare,   // infant price: sheet column or the sheet setting
       isRefundable: fare.isRefundable, notes: fare.notes, cabinClass: fare.cabinClass, updatedAt: new Date(),
     }).where(and(eq(manualFares.id, id), eq(manualFares.tenantId, tenantId))).returning();
     if (!row) return c.json({ error: "Fare not found" }, 404);
@@ -387,6 +390,22 @@ flightSourcesAdminRoutes.put("/manual/fares/:id", zValidator("json", fareBody), 
   if (!row) return c.json({ error: "Fare not found" }, 404);
   await auditFare(c, "MANUAL_FARE_UPDATED", id, before, row);
   return c.json({ fare: row });
+});
+
+// Publish / unpublish many group fares at once (e.g. everything imported from the group fares sheet).
+// Only group fares are changed; seats, prices and bookings are not touched. One audit entry per call.
+flightSourcesAdminRoutes.post("/manual/fares/bulk", zValidator("json", z.object({
+  ids:    z.array(z.string().regex(/^[0-9a-f-]{36}$/i)).min(1).max(500),
+  action: z.enum(["publish", "unpublish"]),
+})), async (c) => {
+  const { ids, action } = c.req.valid("json");
+  const db = c.get("db"), tenantId = c.get("tenantId");
+  const rows = await db.update(manualFares).set({ isPublished: action === "publish", updatedAt: new Date() })
+    .where(and(eq(manualFares.tenantId, tenantId), eq(manualFares.isGroupFare, true), inArray(manualFares.id, [...new Set(ids)])))
+    .returning({ id: manualFares.id });
+  await audit(db, { tenantId, userId: c.get("userId"), action: action === "publish" ? "GROUP_FARES_PUBLISHED" : "GROUP_FARES_UNPUBLISHED",
+    entity: "ManualFare", entityId: null, after: { count: rows.length, ids: rows.map((r) => r.id) } });
+  return c.json({ updated: rows.length });
 });
 
 flightSourcesAdminRoutes.delete("/manual/fares/:id", async (c) => {

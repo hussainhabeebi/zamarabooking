@@ -34,11 +34,12 @@ Columns are found by their header name; their order doesn't matter.
 | Header | Use |
 |---|---|
 | Sector (From → To) | `CCJ → JED` (`->`, `-`, `/` or `to` also work) |
-| Airline | The airline code goes in brackets: `SAUDI AIRLINES (SV)`, or just `SV` |
+| Airline | The airline code goes in brackets: `SAUDI AIRLINES (SV)`, or just `SV`. Known airlines are shown under their own spelling (SV → Saudia, 6E → IndiGo, IX → Air India Express…); other names in capitals are shown in title case |
 | Flight Number | `SV 713`. If it's empty, it is filled from the schedule |
 | Departure Date | `2026-12-06`, `06/12/2026`, `6-Dec-2026` or `Dec 6, 2026` |
 | Departure Time / Arrival Time | `09:55`, local times. If empty, filled from the schedule |
 | Group Fare Price | Per adult |
+| Child Fare / Infant Fare (optional) | Used when present. With no Child Fare, the child price set in Admin is kept (empty = adult price). With no Infant Fare, the **Infant fare** setting applies: Free, a fixed amount, or a % of the adult fare |
 | Currency | INR when empty |
 | Available Seats | See Seats |
 | Booking Deadline | A date, or a date and time. The sale ends then (India time; end of the day when there's no time) |
@@ -67,8 +68,10 @@ Each row is looked up once, then again only when its flight number or times chan
 
 - Every upcoming row that has a flight number, both times and a price becomes a group fare (source `GROUP_SHEET`).
 - New rows are **not published** unless **Publish new rows straight away** is ticked. Staff check them and tick Published.
+- **Publish many at once:** tick fares in the table, or **Select all group fares shown** after filtering (Source: Group fares sheet, dates, route), then **Publish selected** or **Unpublish selected**. Only group fares are changed, and one audit entry records the fares.
 - **From the sheet on every sync:** price, currency, flight, times, baggage and the booking deadline.
-- **Set in Admin and kept:** Published, title, description, min / max travellers, child / infant fares and refundable.
+- **Set in Admin and kept:** Published, title, description, min / max travellers, child fare (unless the sheet has a Child Fare) and refundable.
+- **Infant fare:** from the sheet's Infant Fare column, else the Infant fare setting. It is not edited per fare.
 - Rows deleted from the sheet, departed, or no longer readable are **deactivated**, never deleted. Bookings keep their fare.
 - Rows that can't be read are listed under "Rows skipped / problems", with the reason.
 
