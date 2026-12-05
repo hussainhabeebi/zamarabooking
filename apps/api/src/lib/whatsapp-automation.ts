@@ -59,6 +59,46 @@ export async function sendTicketIssued(env: Env, db: Db, b: Booking) {
   });
 }
 
+// ── Group fare paid: staff alert ─────────────────────────────────────────────
+// Sent to the staff numbers in Admin → Manual fares ("WhatsApp alerts for group bookings") once a
+// group-fare booking is paid, so the team can issue the ticket. Utility template
+// zamra_group_booking_alert; plain text only reaches a number that messaged us in the last 24 hours.
+export type GroupSeatOutcome = "SOLD" | "RETAKEN" | "OVERSOLD" | "NO_HOLD" | "ERROR" | string;
+
+export function groupAlertSeats(outcome: GroupSeatOutcome) {
+  return outcome === "OVERSOLD" ? "OVERSOLD - seats were sold to someone else, check before issuing"
+    : outcome === "NO_HOLD" || outcome === "ERROR" ? "Not confirmed - check seats left in Admin"
+    : "Confirmed";
+}
+
+export async function sendGroupBookingAlert(env: Env, db: Db, b: Booking, phones: string[], outcome: GroupSeatOutcome) {
+  if (!phones.length) return { sent: 0 };
+  const fd = (b.flightData ?? {}) as Record<string, any>;
+  const fare = (fd.offline?.fare ?? {}) as Record<string, any>;
+  const flight = [fd.airlineName ?? fare.airlineName, fd.flightNumber ?? fare.flightNumber].filter(Boolean).join(" ") || "-";
+  const dep = typeof fd.departureTime === "string" ? fd.departureTime : null;
+  const time = dep && /T\d\d:\d\d/.test(dep) ? dep.slice(11, 16) : "";
+  const pax = b.adultCount + b.childCount + b.infantCount;
+  const [lead] = await db.all<{ name: string }>(sql`SELECT first_name || ' ' || last_name AS name FROM booking_passengers
+    WHERE booking_id = ${b.id} ORDER BY rowid LIMIT 1`).catch(() => []);
+  const customer = [lead?.name, b.contactPhone].filter(Boolean).join(", ") || b.contactEmail || "-";
+  const amount = money(Number(b.totalAmount), b.currency);
+  const date = `${dayLabel(b.departureDate)}${time ? ` ${time}` : ""}`;
+  const ref = bookingRef(b);
+  const seats = groupAlertSeats(outcome);
+  const params = [route(b), date, flight, String(pax), customer, amount, ref, seats].map((v) => v.replace(/[\n\t]+/g, " ").replace(/ {4,}/g, "   "));
+  let sent = 0;
+  for (const phone of phones) {
+    const r = await sendCustomerWhatsApp(env, db, b.tenantId, {
+      phone, category: "staff", bookingId: b.id, onceKey: `group-alert:${b.id}:${phone}`,
+      text: `👥 *Group fare booked* — ${params[0]} on ${params[1]}\nFlight: ${params[2]}\nTravellers: ${params[3]}\nCustomer: ${params[4]}\nPaid: ${params[5]}\nBooking: ${params[6]}\nSeats: ${params[7]}\nIssue the ticket and enter the PNR in Admin → Bookings.`,
+      template: { key: "group_booking_alert", bodyParams: params },
+    });
+    if (r.ok && !r.skipped) sent++;
+  }
+  return { sent };
+}
+
 // ── Hourly cron: trip reminders + unfinished bookings ───────────────────────
 
 const REMINDER_BATCH = 50;

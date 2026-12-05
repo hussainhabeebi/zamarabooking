@@ -25,6 +25,18 @@ the ticket and enter the PNR in Admin → Bookings, the same as any manual fare.
   replaces sheet rows.
 - Every create, update and delete, and every change to the website switch, is written to `audit_logs`.
 
+## WhatsApp alert to staff
+
+- **WhatsApp alerts for group bookings** (Admin → Manual fares, under the website switch; full admins) holds up
+  to 5 staff numbers. Saving checks and normalises them (`9846606758` → `+919846606758`); changes go to `audit_logs`.
+- When a group-fare booking is **paid**, each number gets: route, date and time, flight, travellers, lead
+  passenger and mobile, amount paid, booking reference and seat status (Confirmed, or a warning when the seats
+  were oversold or the hold couldn't be confirmed). Unpaid checkouts send nothing.
+- Template `zamra_group_booking_alert` (Utility, [whatsapp-cloud-api.md](whatsapp-cloud-api.md)). Until Meta
+  approves it, the plain-text message only reaches a number that messaged the business number in the last 24 hours.
+- Sent once per booking and number (queue retries don't repeat it), logged in `whatsapp_logs` as category `staff`
+  (Admin → Analytics → Notifications). A failed message never affects the booking or payment.
+
 ## Seats (no overbooking)
 
 | Step | What happens |

@@ -13,7 +13,7 @@ type Fare = {
   minPax?: number; maxPax?: number | null; seatsTotal?: number | null;
   seats?: { held: number; sold: number; oversold: number };
 };
-type ManualSettings = { enabled: boolean; sheetUrl: string; autoSync: boolean; groupFares?: boolean };
+type ManualSettings = { enabled: boolean; sheetUrl: string; autoSync: boolean; groupFares?: boolean; groupAlertPhones?: string[] };
 
 // Sale end as "YYYY-MM-DDTHH:MM" in India time for the date-time field (the API reads it the same way).
 const toIstInput = (iso: string | null | undefined) => (iso ? new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(0, 16) : "");
@@ -88,6 +88,24 @@ export default function ManualFaresPage() {
     } catch (e: any) { setError(e.message); } finally { setBusy(""); }
   }
 
+  // Staff WhatsApp numbers told about every paid group booking (full admins).
+  async function saveAlertPhones(text: string) {
+    if (!settings) return;
+    const phones = text.split(/[,\n]+/).map((p) => p.trim()).filter(Boolean);
+    setBusy("alerts"); setError(""); setNotice("");
+    try {
+      const res = await fetch(`${API}/api/admin/flight-sources/manual`, {
+        method: "PUT", headers: apiHeaders(),
+        body: JSON.stringify({ enabled: settings.enabled, sheetUrl: settings.sheetUrl ?? "", autoSync: settings.autoSync, groupAlertPhones: phones }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? d.message ?? `HTTP ${res.status}`);
+      const r = await fetch(`${API}/api/admin/flight-sources`, { headers: apiHeaders() }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      setSettings(r?.manual ?? { ...settings, groupAlertPhones: phones });
+      setNotice(phones.length ? "Saved. Each paid group booking is now sent to these WhatsApp numbers." : "Saved. No WhatsApp alerts for group bookings.");
+    } catch (e: any) { setError(e.message); } finally { setBusy(""); }
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
@@ -157,6 +175,7 @@ export default function ManualFaresPage() {
           <button disabled={!!busy} onClick={() => setGroupFaresOnline(!settings.groupFares)} style={settings.groupFares ? btnGhost : btn}>
             {busy === "switch" ? "Saving…" : settings.groupFares ? "Turn off on website" : "Turn on on website"}
           </button>
+          <GroupAlertPhones key={(settings.groupAlertPhones ?? []).join(",")} phones={settings.groupAlertPhones ?? []} busy={busy === "alerts"} onSave={saveAlertPhones} />
         </div>
       )}
 
@@ -278,3 +297,20 @@ const btnGhost: React.CSSProperties = { ...btn, background: "#0f172a", border: "
 const small: React.CSSProperties = { background: "#0f172a", border: "1px solid #334155", color: "#e2e8f0", borderRadius: 6, padding: "4px 10px", fontWeight: 600, fontSize: 12, cursor: "pointer" };
 const errBox: React.CSSProperties = { background: "rgba(239,68,68,.1)", border: "1px solid #7f1d1d", color: "#fca5a5", borderRadius: 8, padding: "10px 12px", fontSize: 13, margin: "0 0 12px" };
 const okBox: React.CSSProperties = { background: "rgba(34,197,94,.1)", border: "1px solid #166534", color: "#86efac", borderRadius: 8, padding: "10px 12px", fontSize: 13, margin: "0 0 12px" };
+
+function GroupAlertPhones({ phones, busy, onSave }: { phones: string[]; busy: boolean; onSave: (text: string) => void }) {
+  const [text, setText] = useState(phones.join(", "));
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSave(text); }}
+      style={{ flexBasis: "100%", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", borderTop: "1px solid #1e293b", paddingTop: 12, fontSize: 13, color: "#cbd5e1" }}>
+      <b style={{ color: "#f1f5f9" }}>WhatsApp alerts for group bookings:</b>
+      <input value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. 9846606758 (several: separate with commas)"
+        style={{ flex: "1 1 260px", padding: "7px 10px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0" }} />
+      <button disabled={busy} style={btn}>{busy ? "Saving…" : "Save numbers"}</button>
+      <span style={{ flexBasis: "100%", color: "#94a3b8", fontSize: 12 }}>
+        When a customer pays for a group fare, these numbers get the route, date, flight, travellers, customer, amount and booking reference on WhatsApp.
+        Needs the approved template <code>zamra_group_booking_alert</code>; until then the message only reaches a number that has messaged the business number in the last 24 hours.
+      </span>
+    </form>
+  );
+}

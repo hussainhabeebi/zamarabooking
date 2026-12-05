@@ -64,6 +64,7 @@ export interface ManualSettings {
   sheetUrl:  string;    // Google Sheet link (shared "anyone with the link") or a published CSV URL
   autoSync:  boolean;   // hourly sync from the sheet
   groupFares?: boolean; // published group fares are on the website and bookable (lib/group-fares.ts)
+  groupAlertPhones?: string[]; // staff WhatsApp numbers told about every paid group booking (lib/whatsapp-automation.ts)
   lastSync?: SheetSyncResult;
 }
 

@@ -54,7 +54,7 @@ export async function notifyCustomer(env: Env, db: Db, tenantId: string, msg: Cu
   return sent;
 }
 
-export type WhatsAppCategory = "alert" | "booking" | "payment" | "ticket" | "reminder" | "checkout" | "otp" | "agency" | "wallet" | "general";
+export type WhatsAppCategory = "alert" | "booking" | "payment" | "ticket" | "reminder" | "checkout" | "otp" | "agency" | "wallet" | "staff" | "general";
 
 export interface WhatsAppMessage {
   phone: string;

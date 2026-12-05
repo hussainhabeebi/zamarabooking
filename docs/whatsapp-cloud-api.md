@@ -13,6 +13,7 @@ as before for tenants that use it.
 | Ticket issued (PNR + ticket numbers) | `handleNotifyBookingConfirmation`, sent instead of the confirmation once ticket numbers exist | `zamra_ticket_issued` |
 | Trip reminder (the day before, from 08:00 IST) | hourly cron, `runWhatsAppReminders` | `zamra_trip_reminder` |
 | Unfinished booking (1–23 h after an unpaid website booking; opted-in customers only) | hourly cron, `runWhatsAppReminders` | `zamra_booking_reminder` (Marketing) |
+| Group fare paid — **staff alert** to the numbers in Admin → Manual fares | `queue-consumer.ts` → `recordOfflinePayment` → `sendGroupBookingAlert` | `zamra_group_booking_alert` |
 | Booking received, fare on hold, low wallet, agency enquiries, e-ticket link | `notifyCustomer` / `sendCustomerWhatsApp` | none — plain text |
 
 Every message is written to `whatsapp_logs` (migration `0003_whatsapp_logs.sql`) with its type, template, booking
@@ -134,6 +135,20 @@ Button: *Visit website* `My Trips`, dynamic URL `https://zamrabooking.com/{{1}}`
 PNR: {{4}}
 Check in online 48–24 h before departure and reach the airport 3 hours early for international flights. Carry your passport / ID and e-ticket.
 ```
+
+### `zamra_group_booking_alert` — **Utility**, en (staff)
+```
+👥 Group fare booked — {{1}} on {{2}}
+Flight: {{3}}
+Travellers: {{4}}
+Customer: {{5}}
+Paid: {{6}}
+Booking: {{7}}
+Seats: {{8}}
+Issue the ticket and enter the PNR in Admin → Bookings.
+```
+Sample values: `CCJ → DXB`, `Sun, 20 Dec 2026 04:35`, `IndiGo 6E1401`, `3`, `Faisal K, +919847012345`, `₹18,500`,
+`AB12CD34`, `Confirmed`.
 
 ### `zamra_booking_reminder` — **Marketing**, en
 ```
