@@ -80,12 +80,32 @@ export class SheetsClient {
   }
 
   /** The tab's title (ranges are addressed by title). */
+  // Size of each tab (rows / columns): Google refuses writes outside it, so writes past the edge add room first.
+  private grid = new Map<number, { rows: number; cols: number }>();
+
   async tabTitle(spreadsheetId: string, gid: number): Promise<string> {
-    const d = await this.call<{ sheets?: { properties: { sheetId: number; title: string } }[] }>(
-      `${SHEETS}/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`);
+    const d = await this.call<{ sheets?: { properties: { sheetId: number; title: string; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }>(
+      `${SHEETS}/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`);
     const tab = d.sheets?.find((s) => s.properties.sheetId === gid) ?? (gid === 0 ? d.sheets?.[0] : undefined);
     if (!tab) throw new Error(`The sheet has no tab with gid ${gid}. Copy the link while the right tab is open.`);
+    const g = tab.properties.gridProperties;
+    if (g?.rowCount && g.columnCount) this.grid.set(tab.properties.sheetId, { rows: g.rowCount, cols: g.columnCount });
     return tab.properties.title;
+  }
+
+  /** Adds columns / rows at the end of the tab when a write goes past its edge (e.g. the new "Zamra ID" column). */
+  private async makeRoom(spreadsheetId: string, gid: number, cells: CellWrite[]) {
+    const size = this.grid.get(gid);
+    if (!size) return;
+    const needCols = Math.max(...cells.map((c) => c.col)) + 1 - size.cols;
+    const needRows = Math.max(...cells.map((c) => c.row)) + 1 - size.rows;
+    const requests = [
+      ...(needCols > 0 ? [{ appendDimension: { sheetId: gid, dimension: "COLUMNS", length: needCols } }] : []),
+      ...(needRows > 0 ? [{ appendDimension: { sheetId: gid, dimension: "ROWS", length: needRows } }] : []),
+    ];
+    if (!requests.length) return;
+    await this.call(`${SHEETS}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests }) });
+    this.grid.set(gid, { cols: size.cols + Math.max(needCols, 0), rows: size.rows + Math.max(needRows, 0) });
   }
 
   /** Every row of the tab as shown in the sheet (formatted text). */
@@ -98,6 +118,7 @@ export class SheetsClient {
   /** Writes cells as if typed (dates / times keep the sheet's formats), then colours the red ones. */
   async writeCells(spreadsheetId: string, title: string, gid: number, cells: CellWrite[]) {
     if (!cells.length) return;
+    await this.makeRoom(spreadsheetId, gid, cells);
     const tab = `'${title.replace(/'/g, "''")}'`;
     await this.call(`${SHEETS}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
       method: "POST",

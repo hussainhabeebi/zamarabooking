@@ -291,3 +291,32 @@ test("Google and schedule clients call the global fetch as a plain function (Clo
     globalThis.fetch = real;
   }
 });
+
+test("Google client: a write past the tab's last column adds the column first (15-column tab, Zamra ID in P)", async () => {
+  const { SheetsClient } = await import("../src/lib/google-sheets.js");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  let cols = 15;
+  const order: string[] = [];
+  const fake = (async (url: string, init: any = {}) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "tok" });
+    if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { sheetId: 270826586, title: "Live Fares", gridProperties: { rowCount: 1067, columnCount: cols } } }] });
+    const body = JSON.parse(init.body);
+    if (url.endsWith("values:batchUpdate")) {
+      order.push("values");
+      for (const d of body.data) if (d.range.includes("!P") && cols < 16) return Response.json({ error: { message: "Range exceeds grid limits" } }, { status: 400 });
+      return Response.json({});
+    }
+    for (const r of body.requests) {
+      if (r.appendDimension) { order.push(`append:${r.appendDimension.dimension}:${r.appendDimension.length}`); cols += r.appendDimension.length; }
+      else order.push("format");
+    }
+    return Response.json({});
+  }) as unknown as typeof fetch;
+  const c = new SheetsClient({ client_email: "a@b.iam.gserviceaccount.com", private_key: pem }, fake);
+  const title = await c.tabTitle("ID", 270826586);
+  await c.writeCells("ID", title, 270826586, [{ row: 0, col: 15, value: "Zamra ID" }, { row: 1, col: 15, value: "ZABC12345" }]);
+  assert.deepEqual(order, ["append:COLUMNS:1", "values"]);
+  await c.writeCells("ID", title, 270826586, [{ row: 2, col: 15, value: "ZDEF67890" }]);   // room already made
+  assert.deepEqual(order, ["append:COLUMNS:1", "values", "values"]);
+});
