@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { API, apiHeaders } from "@/lib/api";
+import { GroupSheetPanel } from "./group-sheet";
 
 type Fare = {
-  id: string; source: "ADMIN" | "SHEET"; travelDate: string; origin: string; destination: string;
+  id: string; source: "ADMIN" | "SHEET" | "GROUP_SHEET"; travelDate: string; origin: string; destination: string;
   airline: string; airlineName: string | null; flightNumber: string; departureTime: string; arrivalTime: string;
   arrivalDayOffset: number; durationMinutes: number | null; stops: number; cabinClass: string;
   adultFare: string; childFare: string | null; infantFare: string | null; currency: string; seatsAvailable: number;
@@ -12,6 +13,7 @@ type Fare = {
   isGroupFare?: boolean; isPublished?: boolean; title?: string | null; description?: string | null; saleEndsAt?: string | null;
   minPax?: number; maxPax?: number | null; seatsTotal?: number | null;
   seats?: { held: number; sold: number; oversold: number };
+  sheet?: { rowKey: string; checkStatus: string | null; checkNote: string | null };
 };
 type ManualSettings = { enabled: boolean; sheetUrl: string; autoSync: boolean; groupFares?: boolean; groupAlertPhones?: string[] };
 
@@ -179,12 +181,15 @@ export default function ManualFaresPage() {
         </div>
       )}
 
+      <GroupSheetPanel onImported={load} />
+
       {error && <div style={errBox}>{error}</div>}
       {notice && <div style={okBox}>{notice}</div>}
 
       {form && (
         <form onSubmit={save} style={{ ...card, marginBottom: 16 }}>
           <h2 style={{ fontSize: 15, color: "#f1f5f9", margin: "0 0 12px" }}>{editing ? `Edit ${editing.flightNumber} on ${editing.travelDate}` : "Add a fare"}</h2>
+          {editing?.source === "GROUP_SHEET" && <div style={{ ...errBox, borderColor: "#a16207", color: "#fde047", background: "rgba(234,179,8,.08)" }}>This group fare comes from the group fares sheet: price, flight, times, seats, baggage and the booking deadline are taken from the sheet. Here you set Published, title, description, traveller limits and child / infant fares.</div>}
           {editing?.source === "SHEET" && <div style={{ ...errBox, borderColor: "#a16207", color: "#fde047", background: "rgba(234,179,8,.08)" }}>This fare came from the Google Sheet — the next sync will overwrite changes made here.</div>}
           <div style={grid}>
             <label style={lbl}>Date *<input type="date" required value={String(form.date)} onChange={(e) => set("date", e.target.value)} style={input} /></label>
@@ -244,7 +249,7 @@ export default function ManualFaresPage() {
         <label style={lbl}>To date<input type="date" value={filter.to} onChange={(e) => setFilter({ ...filter, to: e.target.value })} style={input} /></label>
         <label style={lbl}>From<input value={filter.origin} maxLength={3} onChange={(e) => setFilter({ ...filter, origin: e.target.value.toUpperCase() })} placeholder="Any" style={{ ...input, width: 90 }} /></label>
         <label style={lbl}>To<input value={filter.destination} maxLength={3} onChange={(e) => setFilter({ ...filter, destination: e.target.value.toUpperCase() })} placeholder="Any" style={{ ...input, width: 90 }} /></label>
-        <label style={lbl}>Source<select value={filter.source} onChange={(e) => setFilter({ ...filter, source: e.target.value })} style={input}><option value="">All</option><option value="ADMIN">Added here</option><option value="SHEET">Google Sheet</option></select></label>
+        <label style={lbl}>Source<select value={filter.source} onChange={(e) => setFilter({ ...filter, source: e.target.value })} style={input}><option value="">All</option><option value="ADMIN">Added here</option><option value="SHEET">Google Sheet</option><option value="GROUP_SHEET">Group fares sheet</option></select></label>
         <label style={lbl}>Type<select value={filter.group} onChange={(e) => setFilter({ ...filter, group: e.target.value })} style={input}><option value="">All</option><option value="1">Group fares</option><option value="0">Other manual fares</option></select></label>
       </div>
 
@@ -267,7 +272,7 @@ export default function ManualFaresPage() {
                   <td style={{ ...td, color: f.seatsAvailable === 0 ? "#f87171" : "#e2e8f0", fontWeight: 700 }}>{f.seatsAvailable === 0 ? "Sold out" : f.seatsAvailable}
                     {f.seats && <small style={{ display: "block", color: "#94a3b8", fontWeight: 400 }}>{f.seats.sold} sold · {f.seats.held} held{f.seatsTotal ? ` · of ${f.seatsTotal}` : ""}</small>}
                     {f.seats?.oversold ? <small style={{ display: "block", color: "#f87171" }}>{f.seats.oversold} oversold</small> : null}</td>
-                  <td style={td}><span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: f.source === "SHEET" ? "#052e16" : "#172554", color: f.source === "SHEET" ? "#86efac" : "#93c5fd" }}>{f.source === "SHEET" ? "Sheet" : "Admin"}</span>{!f.isActive && <small style={{ display: "block", color: "#94a3b8" }}>Hidden</small>}
+                  <td style={td}><span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: f.source === "ADMIN" ? "#172554" : "#052e16", color: f.source === "ADMIN" ? "#93c5fd" : "#86efac" }}>{f.source === "SHEET" ? "Sheet" : f.source === "GROUP_SHEET" ? "Group sheet" : "Admin"}</span>{f.sheet?.checkStatus && f.sheet.checkStatus !== "OK" && <small title={f.sheet.checkNote ?? ""} style={{ display: "block", color: f.sheet.checkStatus === "FILLED" ? "#f87171" : f.sheet.checkStatus === "MISMATCH" ? "#fdba74" : "#94a3b8" }}>{({ FILLED: "Filled by schedule", MISMATCH: "Check flight", NOT_FOUND: "Not in schedule", KEPT: "Kept typed", ERROR: "Check failed" } as Record<string, string>)[f.sheet.checkStatus] ?? f.sheet.checkStatus}</small>}{!f.isActive && <small style={{ display: "block", color: "#94a3b8" }}>Hidden</small>}
                     {f.isGroupFare && <small style={{ display: "block", marginTop: 4 }}><span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: "#3b0764", color: "#e9d5ff" }}>Group</span>{" "}
                       <span style={{ color: f.isPublished ? "#86efac" : "#94a3b8" }}>{f.isPublished ? "Published" : "Draft"}</span>
                       {f.title && <span style={{ display: "block", color: "#cbd5e1" }}>{f.title}</span>}</small>}</td>

@@ -1,0 +1,138 @@
+"use client";
+// Admin → Manual fares → Group fares sheet (docs/group-sheet.md): the client's Google Sheet of group fares.
+// Zamra reads it every hour, fills missing flight numbers / times from the airline schedule (in red in the
+// sheet), lists typed values that differ from the schedule for Accept / Keep mine, and imports the rows as
+// group fares.
+import { useCallback, useEffect, useState } from "react";
+import { API, apiHeaders } from "@/lib/api";
+
+type Settings = { enabled: boolean; sheetUrl: string; autoPublish: boolean; flightCheck: boolean; defaultSeats: number;
+  lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[] } };
+type Check = { id: string; sheetRow: number | null; origin: string; destination: string; travelDate: string; airline: string | null;
+  sheetFlightNumber: string | null; sheetDepartureTime: string | null; sheetArrivalTime: string | null;
+  apiFlightNumber: string | null; apiDepartureTime: string | null; apiArrivalTime: string | null; apiArrivalDayOffset: number | null };
+
+const card: React.CSSProperties = { background: "#0f172a", border: "1px solid #1e293b", borderRadius: 12, padding: 14, marginBottom: 16, color: "#cbd5e1", fontSize: 13 };
+const btn: React.CSSProperties = { background: "#0D4B96", color: "white", border: "none", borderRadius: 8, padding: "8px 14px", fontWeight: 700, fontSize: 13, cursor: "pointer" };
+const ghost: React.CSSProperties = { ...btn, background: "transparent", border: "1px solid #334155", color: "#cbd5e1" };
+const input: React.CSSProperties = { padding: "7px 10px", borderRadius: 8, border: "1px solid #334155", background: "#020617", color: "#e2e8f0", fontSize: 13 };
+const th: React.CSSProperties = { textAlign: "left", padding: "6px 8px", color: "#64748b", fontSize: 11, textTransform: "uppercase", borderBottom: "1px solid #1e293b" };
+const td: React.CSSProperties = { padding: "7px 8px", borderBottom: "1px solid #1e293b", verticalAlign: "top" };
+const fmtFn = (v: string | null) => (v ? v.replace(/^([A-Z0-9]{2})(\d)/, "$1 $2") : "—");
+const diff = (a: string | null, b: string | null) => (a ?? "") !== (b ?? "");
+
+export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
+  const [data, setData] = useState<{ settings: Settings; serviceAccountEmail: string | null; flightApiConfigured: boolean; checks: Check[] } | null>(null);
+  const [form, setForm] = useState<Settings | null>(null);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [open, setOpen] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await fetch(`${API}/api/admin/flight-sources/group-sheet`, { headers: apiHeaders() });
+    if (!r.ok) return;
+    const d = await r.json();
+    setData(d); setForm(d.settings);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function call(path: string, method: string, body?: unknown, label = path) {
+    setBusy(label); setMsg(null);
+    try {
+      const r = await fetch(`${API}/api/admin/flight-sources/group-sheet${path}`, { method, headers: apiHeaders(), ...(body ? { body: JSON.stringify(body) } : {}) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok && !("imported" in d)) throw new Error(d.error ?? d.message ?? `HTTP ${r.status}`);
+      return d;
+    } catch (e: any) { setMsg({ ok: false, text: e.message }); return null; } finally { setBusy(""); }
+  }
+
+  if (!data || !form) return null;
+  const s = data.settings, last = s.lastSync;
+  return (
+    <div style={card}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+        <div>
+          <b style={{ color: "#f1f5f9", fontSize: 14 }}>Group fares sheet: {s.enabled ? <span style={{ color: "#86efac" }}>On</span> : <span style={{ color: "#fca5a5" }}>Off</span>}</b>
+          {data.checks.length > 0 && <span style={{ marginLeft: 10, background: "#7c2d12", color: "#fed7aa", borderRadius: 999, padding: "2px 9px", fontSize: 12, fontWeight: 700 }}>{data.checks.length} flight check{data.checks.length > 1 ? "s" : ""} to review</span>}
+          <div style={{ color: "#94a3b8", marginTop: 4 }}>
+            {last ? <>Last sync {new Date(last.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: {last.ok
+              ? `${last.imported} group fares, ${last.filled} values filled in red, ${last.mismatches} to check, ${last.skipped} rows skipped${last.deactivated ? `, ${last.deactivated} removed` : ""}`
+              : <span style={{ color: "#fca5a5" }}>{last.errors[0]}</span>}</> : "Not synced yet."}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={ghost} onClick={() => setOpen(!open)}>{open ? "Hide settings" : "Settings"}</button>
+          <button style={btn} disabled={!!busy || !s.sheetUrl} onClick={async () => {
+            const d = await call("/sync", "POST", undefined, "sync");
+            if (d) { setMsg({ ok: !!d.ok, text: d.ok ? `Synced: ${d.imported} group fares, ${d.filled} values filled, ${d.mismatches} to check.` : d.errors?.[0] ?? "Sync failed" }); await load(); onImported(); }
+          }}>{busy === "sync" ? "Syncing…" : "Sync sheet now"}</button>
+        </div>
+      </div>
+
+      {msg && <div style={{ marginTop: 10, color: msg.ok ? "#86efac" : "#fca5a5" }}>{msg.text}</div>}
+
+      {open && (
+        <form style={{ marginTop: 12, display: "grid", gap: 10, borderTop: "1px solid #1e293b", paddingTop: 12 }} onSubmit={async (e) => {
+          e.preventDefault();
+          const d = await call("", "PUT", { enabled: form.enabled, sheetUrl: form.sheetUrl, autoPublish: form.autoPublish, flightCheck: form.flightCheck, defaultSeats: Number(form.defaultSeats) || 0 }, "save");
+          if (d) { setMsg({ ok: true, text: "Saved." }); await load(); }
+        }}>
+          <label style={{ display: "grid", gap: 4 }}>Google Sheets link of the group fares tab
+            <input style={input} value={form.sheetUrl} onChange={(e) => setForm({ ...form, sheetUrl: e.target.value })} placeholder="https://docs.google.com/spreadsheets/d/…/edit?gid=…" />
+          </label>
+          <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+            <label><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /> Read the sheet every hour</label>
+            <label><input type="checkbox" checked={form.flightCheck} onChange={(e) => setForm({ ...form, flightCheck: e.target.checked })} /> Check flight numbers and times with the airline schedule</label>
+            <label><input type="checkbox" checked={form.autoPublish} onChange={(e) => setForm({ ...form, autoPublish: e.target.checked })} /> Publish new rows on the website straight away</label>
+            <label>Seats when “Available Seats” is empty <input style={{ ...input, width: 70 }} type="number" min={0} max={999} value={form.defaultSeats} onChange={(e) => setForm({ ...form, defaultSeats: Number(e.target.value) })} /></label>
+          </div>
+          <div style={{ color: "#94a3b8", lineHeight: 1.6 }}>
+            Google service account: {data.serviceAccountEmail
+              ? <>share the sheet with <b style={{ color: "#e2e8f0" }}>{data.serviceAccountEmail}</b> as <b>Editor</b>.</>
+              : <span style={{ color: "#fca5a5" }}>not set up (GOOGLE_SERVICE_ACCOUNT_JSON in Cloudflare).</span>}
+            <br />Airline schedule API: {data.flightApiConfigured ? <span style={{ color: "#86efac" }}>connected</span> : <span style={{ color: "#fca5a5" }}>not set up (AERODATABOX_API_KEY in Cloudflare)</span>}.
+            <br />Zamra adds a “Zamra ID” column at the end of the sheet: don&apos;t edit or delete it. Values Zamra fills are in <span style={{ color: "#f87171" }}>red</span>; typed values are never changed without your Accept.
+            Price, flight, times, seats, baggage and the booking deadline come from the sheet; Published, title, description and traveller limits are set here.
+          </div>
+          <div><button style={btn} disabled={!!busy}>{busy === "save" ? "Saving…" : "Save"}</button></div>
+          {last && last.errors.length > 0 && (
+            <details><summary style={{ cursor: "pointer" }}>Rows skipped / problems ({last.errors.length})</summary>
+              <ul style={{ margin: "6px 0 0 16px", color: "#fca5a5" }}>{last.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+            </details>
+          )}
+        </form>
+      )}
+
+      {data.checks.length > 0 && (
+        <div style={{ marginTop: 12, borderTop: "1px solid #1e293b", paddingTop: 12 }}>
+          <b style={{ color: "#f1f5f9" }}>Flight checks</b>
+          <span style={{ color: "#94a3b8" }}> — typed flight numbers / times that differ from the airline schedule. <b>Accept</b> writes the schedule into the sheet in red; <b>Keep mine</b> leaves the sheet as it is.</span>
+          <div style={{ overflowX: "auto", marginTop: 8 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr>{["Row", "Flight", "Date", "In the sheet", "Airline schedule", ""].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {data.checks.map((c) => (
+                  <tr key={c.id}>
+                    <td style={td}>{c.sheetRow ?? "—"}</td>
+                    <td style={td}>{c.airline} {c.origin} → {c.destination}</td>
+                    <td style={td}>{c.travelDate}</td>
+                    <td style={td}>{fmtFn(c.sheetFlightNumber)} · {c.sheetDepartureTime ?? "—"} → {c.sheetArrivalTime ?? "—"}</td>
+                    <td style={td}>
+                      <span style={{ color: diff(c.sheetFlightNumber, c.apiFlightNumber) ? "#f87171" : undefined }}>{fmtFn(c.apiFlightNumber)}</span> ·{" "}
+                      <span style={{ color: diff(c.sheetDepartureTime, c.apiDepartureTime) ? "#f87171" : undefined }}>{c.apiDepartureTime ?? "—"}</span> →{" "}
+                      <span style={{ color: diff(c.sheetArrivalTime, c.apiArrivalTime) ? "#f87171" : undefined }}>{c.apiArrivalTime ?? "—"}{c.apiArrivalDayOffset ? ` (+${c.apiArrivalDayOffset})` : ""}</span>
+                    </td>
+                    <td style={{ ...td, whiteSpace: "nowrap" }}>
+                      <button style={{ ...btn, padding: "5px 10px" }} disabled={!!busy} onClick={async () => { if (await call(`/checks/${c.id}`, "POST", { decision: "accept" }, c.id)) { await load(); onImported(); } }}>Accept</button>{" "}
+                      <button style={{ ...ghost, padding: "5px 10px" }} disabled={!!busy} onClick={async () => { if (await call(`/checks/${c.id}`, "POST", { decision: "keep" }, c.id)) await load(); }}>Keep mine</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

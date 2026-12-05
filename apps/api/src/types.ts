@@ -71,6 +71,11 @@ export interface Env {
   WHATSAPP_APP_SECRET?:         string;   // Meta app secret: verifies /webhooks/whatsapp signatures
   WHATSAPP_VERIFY_TOKEN?:       string;   // any random string, entered in Meta's webhook setup
 
+  // Group fares sheet (lib/group-sheet.ts, docs/group-sheet.md).
+  GOOGLE_SERVICE_ACCOUNT_JSON?: string;   // Google Cloud service account key (JSON); the sheet is shared with its email as Editor
+  AERODATABOX_API_KEY?:         string;   // flight schedules (RapidAPI key for AeroDataBox)
+  AERODATABOX_HOST?:            string;   // default aerodatabox.p.rapidapi.com
+
   // Web Push (browser / mobile push for fare alerts, lib/web-push.ts, docs/web-push.md)
   VAPID_PUBLIC_KEY?:  string;   // base64url, 65-byte P-256 public key (also shown to browsers)
   VAPID_PRIVATE_KEY?: string;   // base64url, 32-byte private key

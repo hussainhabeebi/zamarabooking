@@ -357,7 +357,7 @@ const CABINS = ["ECONOMY", "PREMIUM_ECONOMY", "BUSINESS", "FIRST"];
 const CURRENCIES = ["INR", ...FOREIGN_CURRENCIES] as string[];
 
 // DD/MM/YYYY, DD-MM-YYYY or YYYY-MM-DD → YYYY-MM-DD.
-function parseDate(v: string): string | null {
+export function parseDate(v: string): string | null {
   const s = v.trim();
   let y: number, m: number, d: number;
   let match = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
@@ -369,7 +369,7 @@ function parseDate(v: string): string | null {
 }
 
 // 9:05, 09:05, 21:30 or 9:05 PM → HH:MM.
-function parseTime(v: string): string | null {
+export function parseTime(v: string): string | null {
   const match = v.trim().toUpperCase().match(/^(\d{1,2})[:.](\d{2})\s*(AM|PM)?$/);
   if (!match) return null;
   let h = Number(match[1]);
