@@ -51,6 +51,7 @@ export default function ManualFaresPage() {
   const [fares, setFares] = useState<Fare[] | null>(null);
   const [filter, setFilter] = useState({ from: today(), to: "", origin: "", destination: "", source: "", group: "" });
   const [settings, setSettings] = useState<ManualSettings | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());   // group fares ticked for publish / unpublish
   const [form, setForm] = useState<Form | null>(null);
   const [editing, setEditing] = useState<Fare | null>(null);
   const [busy, setBusy] = useState("");
@@ -68,6 +69,7 @@ export default function ManualFaresPage() {
     } catch (e: any) { setError(e.message); }
   }, [filter]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setPicked(new Set()); }, [filter]);   // a new filter starts a new selection
   useEffect(() => {
     fetch(`${API}/api/admin/flight-sources`, { headers: apiHeaders() }).then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d?.manual) setSettings(d.manual); }).catch(() => {});
@@ -105,6 +107,24 @@ export default function ManualFaresPage() {
       const r = await fetch(`${API}/api/admin/flight-sources`, { headers: apiHeaders() }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
       setSettings(r?.manual ?? { ...settings, groupAlertPhones: phones });
       setNotice(phones.length ? "Saved. Each paid group booking is now sent to these WhatsApp numbers." : "Saved. No WhatsApp alerts for group bookings.");
+    } catch (e: any) { setError(e.message); } finally { setBusy(""); }
+  }
+
+  // Publish / unpublish the ticked group fares in one go.
+  async function bulk(action: "publish" | "unpublish") {
+    const ids = [...picked];
+    if (!ids.length) return;
+    if (!confirm(action === "publish"
+      ? `Publish ${ids.length} group fare${ids.length > 1 ? "s" : ""} on the website?${settings && !settings.groupFares ? " (Group fares on the website is Off: they show once it is turned on.)" : ""}`
+      : `Take ${ids.length} group fare${ids.length > 1 ? "s" : ""} off the website? Existing bookings are not affected.`)) return;
+    setBusy("bulk"); setError(""); setNotice("");
+    try {
+      const res = await fetch(`${API}/api/admin/flight-sources/manual/fares/bulk`, { method: "POST", headers: apiHeaders(), body: JSON.stringify({ ids, action }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? d.message ?? `HTTP ${res.status}`);
+      setNotice(`${d.updated} group fare${d.updated === 1 ? "" : "s"} ${action === "publish" ? "published" : "unpublished"}.`);
+      setPicked(new Set());
+      await load();
     } catch (e: any) { setError(e.message); } finally { setBusy(""); }
   }
 
@@ -257,11 +277,29 @@ export default function ManualFaresPage() {
         {!fares ? <p style={{ color: "#64748b", padding: 16 }}>Loading…</p> : fares.length === 0 ? (
           <p style={{ color: "#64748b", padding: 16, fontSize: 14 }}>No fares from {filter.from}. Add one, or link a Google Sheet in Flight sources.</p>
         ) : (
+          <>
+          {fares.some((f) => f.isGroupFare) && (() => {
+            const groupIds = fares.filter((f) => f.isGroupFare).map((f) => f.id);
+            const all = groupIds.every((id) => picked.has(id));
+            return (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "10px 12px", borderBottom: "1px solid #334155", fontSize: 13, color: "#cbd5e1" }}>
+                <label style={{ display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+                  <input type="checkbox" checked={all} onChange={() => setPicked(all ? new Set() : new Set(groupIds))} />
+                  Select all {groupIds.length} group fares shown
+                </label>
+                <span style={{ color: "#94a3b8" }}>{picked.size ? `${picked.size} selected` : "Use the filters above to narrow by date, route or source."}</span>
+                <span style={{ flex: 1 }} />
+                <button style={btn} disabled={!picked.size || busy === "bulk"} onClick={() => bulk("publish")}>{busy === "bulk" ? "Saving…" : `Publish selected${picked.size ? ` (${picked.size})` : ""}`}</button>
+                <button style={btnGhost} disabled={!picked.size || busy === "bulk"} onClick={() => bulk("unpublish")}>Unpublish selected</button>
+              </div>
+            );
+          })()}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-            <thead><tr>{["Date", "Route", "Flight", "Times", "Cabin", "Adult", "Child / infant", "Seats", "Source", ""].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+            <thead><tr>{["", "Date", "Route", "Flight", "Times", "Cabin", "Adult", "Child / infant", "Seats", "Source", ""].map((h, i) => <th key={`${h}${i}`} style={th}>{h}</th>)}</tr></thead>
             <tbody>
               {fares.map((f) => (
                 <tr key={f.id} style={{ opacity: f.isActive ? 1 : 0.5 }}>
+                  <td style={{ ...td, width: 28 }}>{f.isGroupFare && <input type="checkbox" aria-label="Select" checked={picked.has(f.id)} onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(f.id)) n.delete(f.id); else n.add(f.id); return n; })} />}</td>
                   <td style={td}>{new Date(`${f.travelDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</td>
                   <td style={td}><b>{f.origin} → {f.destination}</b>{f.stops ? <small style={{ display: "block", color: "#94a3b8" }}>{f.stops} stop</small> : null}</td>
                   <td style={td}>{f.flightNumber}<small style={{ display: "block", color: "#94a3b8" }}>{f.airlineName ?? f.airline}</small></td>
@@ -284,6 +322,7 @@ export default function ManualFaresPage() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </div>
       {fares?.length === 500 && <p style={{ color: "#64748b", fontSize: 12, marginTop: 8 }}>Showing the first 500 fares — narrow the dates or route to see the rest.</p>}

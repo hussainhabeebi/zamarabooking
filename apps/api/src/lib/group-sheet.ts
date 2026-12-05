@@ -40,9 +40,33 @@ export interface GroupSheetSettings {
   autoPublish: boolean;   // new rows go on the website straight away (else staff publish them)
   flightCheck: boolean;   // check / fill flight numbers and times with the schedule API
   defaultSeats: number;   // seats when "Available Seats" is empty (0 = not bookable until filled)
+  // Infant price when the sheet has no "Infant Fare" column / value: free, a fixed amount, or % of the adult fare.
+  infantFareMode?: "free" | "fixed" | "percent";
+  infantFareValue?: number;
   lastSync?: GroupSheetSyncResult;
 }
-export const DEFAULT_GROUP_SHEET: GroupSheetSettings = { enabled: false, sheetUrl: "", autoPublish: false, flightCheck: true, defaultSeats: 0 };
+export const DEFAULT_GROUP_SHEET: GroupSheetSettings = { enabled: false, sheetUrl: "", autoPublish: false, flightCheck: true, defaultSeats: 0, infantFareMode: "free", infantFareValue: 0 };
+
+/** Infant price for a sheet row: the sheet's own value, else the setting (null = free). */
+export function infantFareFor(price: number, sheetValue: number | null, s: Pick<GroupSheetSettings, "infantFareMode" | "infantFareValue">): number | null {
+  if (sheetValue !== null) return sheetValue;
+  const v = Number(s.infantFareValue) || 0;
+  if (s.infantFareMode === "fixed" && v > 0) return Math.round(v);
+  if (s.infantFareMode === "percent" && v > 0) return Math.round((price * Math.min(v, 100)) / 100);
+  return null;
+}
+
+// Airline names as the airlines write them (the sheet often has them in capitals).
+const AIRLINE_NAMES: Record<string, string> = {
+  "6E": "IndiGo", IX: "Air India Express", AI: "Air India", QP: "Akasa Air", SG: "SpiceJet", SV: "Saudia", XY: "flynas", F3: "flyadeal",
+  EK: "Emirates", FZ: "flydubai", G9: "Air Arabia", "3L": "Air Arabia Abu Dhabi", EY: "Etihad Airways", QR: "Qatar Airways",
+  WY: "Oman Air", OV: "SalamAir", GF: "Gulf Air", KU: "Kuwait Airways", J9: "Jazeera Airways", UL: "SriLankan Airlines",
+};
+export function airlineDisplayName(code: string, typed: string | null): string | null {
+  if (AIRLINE_NAMES[code]) return AIRLINE_NAMES[code];
+  if (!typed) return null;
+  return typed === typed.toUpperCase() ? typed.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()) : typed;
+}
 const settingsKey = (tenantId: string) => `admin_settings:${tenantId}:group_sheet`;
 
 export async function getGroupSheetSettings(env: Pick<Env, "TENANT_CACHE_KV">, tenantId: string): Promise<GroupSheetSettings> {
@@ -55,7 +79,7 @@ export const saveGroupSheetSettings = (env: Pick<Env, "TENANT_CACHE_KV">, tenant
 // ── Reading the sheet ────────────────────────────────────────────────────────
 
 const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, "");
-type Col = "sector" | "airline" | "flightNumber" | "date" | "departure" | "arrival" | "price" | "currency" | "seats" | "deadline" | "baggage" | "zamraId";
+type Col = "sector" | "airline" | "flightNumber" | "date" | "departure" | "arrival" | "price" | "childFare" | "infantFare" | "currency" | "seats" | "deadline" | "baggage" | "zamraId";
 const COLUMN_RULES: Record<Col, (h: string) => boolean> = {
   sector:       (h) => h.startsWith("sector") || h === "route",
   airline:      (h) => h === "airline" || h === "airlinename" || h === "carrier",
@@ -63,6 +87,8 @@ const COLUMN_RULES: Record<Col, (h: string) => boolean> = {
   date:         (h) => h === "departuredate" || h === "date" || h === "traveldate",
   departure:    (h) => h === "departuretime" || h === "deptime" || h === "std",
   arrival:      (h) => h === "arrivaltime" || h === "arrtime" || h === "sta",
+  childFare:    (h) => h.startsWith("childfare") || h === "child" || h === "childprice",
+  infantFare:   (h) => h.startsWith("infantfare") || h === "infant" || h === "infantprice",
   price:        (h) => h.startsWith("groupfare") || h === "fare" || h === "price" || h === "adultfare",
   currency:     (h) => h === "currency",
   seats:        (h) => h.includes("seat"),
@@ -107,6 +133,7 @@ export interface SheetRow {
   departureTime: string;    // HH:MM, "" when empty
   arrivalTime: string;
   price: number; currency: string;
+  childFare: number | null; infantFare: number | null;   // from optional "Child Fare" / "Infant Fare" columns
   seats: number | null;
   saleEndsAt: Date | null;
   checkedBaggage: string | null; cabinBaggage: string | null;
@@ -128,6 +155,14 @@ export function readRow(cells: string[], cols: Partial<Record<Col, number>>, row
   const priceText = get("price").replace(/[,\s₹]/g, "");
   const price = Number(priceText);
   if (!priceText || !Number.isFinite(price) || price <= 0) return `group fare price "${get("price")}" is not a price`;
+  const optPrice = (c: Col) => {
+    const t = get(c).replace(/[,\s₹]/g, "");
+    if (!t) return null;
+    const n = Number(t);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const childFare = optPrice("childFare"), infantFare = optPrice("infantFare");
+  if (childFare === undefined || infantFare === undefined) return "child / infant fare must be a price";
   const currency = (get("currency") || "INR").toUpperCase();
   if (!CURRENCIES.includes(currency)) return `currency "${currency}" is not supported`;
   const depText = get("departure"), arrText = get("arrival");
@@ -152,7 +187,7 @@ export function readRow(cells: string[], cols: Partial<Record<Col, number>>, row
     row, key, origin: sector[1], destination: sector[2], date,
     airline: code.toUpperCase(), airlineName,
     flightNumber: cleanFlightNumber(get("flightNumber")),
-    departureTime, arrivalTime, price, currency, seats, saleEndsAt,
+    departureTime, arrivalTime, price, currency, childFare, infantFare, seats, saleEndsAt,
     checkedBaggage: checked ? checked.replace(/\s+/g, " ") : bag || null,
     cabinBaggage: cabin ? cabin.replace(/\s+/g, " ") : null,
   };
@@ -325,10 +360,12 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
       : g?.apiFlightNumber === r.flightNumber && g?.apiDepartureTime === r.departureTime && g?.apiArrivalTime === r.arrivalTime && g?.apiArrivalDayOffset != null ? g.apiArrivalDayOffset
       : r.arrivalTime < r.departureTime ? 1 : 0;
     const fields = {
-      travelDate: r.date, origin: r.origin, destination: r.destination, airline: r.airline, airlineName: r.airlineName,
+      travelDate: r.date, origin: r.origin, destination: r.destination, airline: r.airline, airlineName: airlineDisplayName(r.airline, r.airlineName),
       flightNumber: r.flightNumber, departureTime: r.departureTime, arrivalTime: r.arrivalTime, arrivalDayOffset: offset,
       adultFare: String(r.price), currency: r.currency, checkedBaggage: r.checkedBaggage, cabinBaggage: r.cabinBaggage,
       saleEndsAt: r.saleEndsAt, isActive: true, updatedAt: now,
+      infantFare: (() => { const v = infantFareFor(r.price, r.infantFare, settings); return v === null ? null : String(v); })(),
+      ...(r.childFare !== null ? { childFare: String(r.childFare) } : {}),   // else the child price set in Admin stays
     };
     const sheetSeats = r.seats ?? settings.defaultSeats;
     const [existing] = g?.manualFareId
@@ -347,7 +384,7 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
       const [ins] = await db.insert(manualFares).values({
         ...fields, tenantId, source: "GROUP_SHEET", isGroupFare: true, isPublished: settings.autoPublish,
         seatsAvailable: sheetSeats, seatsTotal: sheetSeats, minPax: 1, cabinClass: "ECONOMY",
-        title: `${r.airlineName ?? r.airline} group fare ${r.origin} → ${r.destination}`.slice(0, 120),
+        title: `${airlineDisplayName(r.airline, r.airlineName) ?? r.airline} group fare ${r.origin} → ${r.destination}`.slice(0, 120),
       }).returning({ id: manualFares.id });
       fareId = ins.id;
     }

@@ -134,7 +134,7 @@ test("sync: IDs, empty flight numbers filled in red, typed times never changed b
   assert.equal(r.imported, 3); assert.equal(f.length, 3);
   assert.ok(f.every((x: any) => x.is_group_fare && !x.is_published && x.is_active));
   const sv = f.find((x: any) => x.departure_time === "09:55");
-  assert.deepEqual([sv.flight_number, sv.seats_available, Number(sv.adult_fare), sv.checked_baggage, sv.cabin_baggage, sv.title], ["SV713", 20, 40900, "30 kg", "7 kg", "SAUDI AIRLINES group fare CCJ → JED"]);
+  assert.deepEqual([sv.flight_number, sv.seats_available, Number(sv.adult_fare), sv.checked_baggage, sv.cabin_baggage, sv.title], ["SV713", 20, 40900, "30 kg", "7 kg", "Saudia group fare CCJ → JED"]);
   assert.equal(f.find((x: any) => x.departure_time === "10:00").seats_available, 0);   // seats empty in the sheet: not bookable yet
   assert.ok(r.errors.some((e) => /Row 5: sector/.test(e)));
 });
@@ -319,4 +319,51 @@ test("Google client: a write past the tab's last column adds the column first (1
   assert.deepEqual(order, ["append:COLUMNS:1", "values"]);
   await c.writeCells("ID", title, 270826586, [{ row: 2, col: 15, value: "ZDEF67890" }]);   // room already made
   assert.deepEqual(order, ["append:COLUMNS:1", "values", "values"]);
+});
+
+test("infant fare setting, Child / Infant Fare columns, airline names, bulk publish", async () => {
+  const { infantFareFor, airlineDisplayName } = await import("../src/lib/group-sheet.js");
+  assert.equal(infantFareFor(40900, null, { infantFareMode: "free", infantFareValue: 0 }), null);
+  assert.equal(infantFareFor(40900, null, { infantFareMode: "fixed", infantFareValue: 5000 }), 5000);
+  assert.equal(infantFareFor(40900, null, { infantFareMode: "percent", infantFareValue: 10 }), 4090);
+  assert.equal(infantFareFor(40900, 3000, { infantFareMode: "percent", infantFareValue: 10 }), 3000);   // the sheet's own value wins
+  assert.equal(airlineDisplayName("6E", "Indigo"), "IndiGo");
+  assert.equal(airlineDisplayName("IX", "AIR INDIA EXPRESS"), "Air India Express");
+  assert.equal(airlineDisplayName("ZZ", "SOME NEW AIRWAYS"), "Some New Airways");
+  assert.equal(airlineDisplayName("ZZ", "Some Airline"), "Some Airline");
+
+  await saveGroupSheetSettings(env, T, { enabled: true, sheetUrl: LINK, autoPublish: false, flightCheck: false, defaultSeats: 9, infantFareMode: "percent", infantFareValue: 10 });
+  const rows = sheetRows();
+  rows[0] = [...HEADER, "Child Fare", "Infant Fare"];
+  rows[1] = [...rows[1], "38000", "4500"];
+  const s = fakeSheet(rows);
+  await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: NOW });
+  const [f] = await fares();
+  assert.deepEqual([f.airline_name, Number(f.child_fare), Number(f.infant_fare), f.seats_available, f.title], ["Saudia", 38000, 4500, 20, "Saudia group fare CCJ → JED"]);
+  // Without the column values: child price stays as set in Admin, infant from the setting (10 %).
+  s.table[1][11] = ""; s.table[1][12] = "";   // column 13 is the Zamra ID
+  await pg.query(`UPDATE manual_fares SET child_fare = '39000' WHERE id = $1`, [f.id]);
+  await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: NOW });
+  const [g] = await fares();
+  assert.deepEqual([Number(g.child_fare), Number(g.infant_fare)], [39000, 4090]);
+
+  // Bulk publish / unpublish: group fares only, audited once.
+  const app = new Hono<any>().use("*", async (c, next) => { c.set("db", db); c.set("tenantId", T); c.set("userRole", "TENANT_ADMIN"); c.set("userId", null); await next(); })
+    .route("/fs", flightSourcesAdminRoutes);
+  const [plain] = (await pg.query<any>(`INSERT INTO manual_fares (tenant_id, travel_date, origin, destination, airline, flight_number, departure_time, arrival_time, adult_fare)
+    VALUES ($1, '2026-12-10', 'COK', 'DXB', 'IX', 'IX1', '10:00', '12:00', 9000) RETURNING id`, [T])).rows;
+  const post = (body: unknown) => app.request("/fs/manual/fares/bulk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, env);
+  const r = await post({ ids: [g.id, plain.id], action: "publish" });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json() as any).updated, 1);
+  assert.equal((await pg.query<any>(`SELECT is_published FROM manual_fares WHERE id = $1`, [g.id])).rows[0].is_published, 1);
+  assert.equal((await pg.query<any>(`SELECT is_published FROM manual_fares WHERE id = $1`, [plain.id])).rows[0].is_published, 0);
+  assert.equal((await (await post({ ids: [g.id], action: "unpublish" })).json() as any).updated, 1);
+  assert.equal((await post({ ids: ["x"], action: "publish" })).status, 400);
+  const log = (await pg.query<any>(`SELECT action FROM audit_logs WHERE action LIKE 'GROUP_FARES_%'`)).rows.map((x: any) => x.action);
+  assert.deepEqual(log.sort(), ["GROUP_FARES_PUBLISHED", "GROUP_FARES_UNPUBLISHED"]);
+  // Infant setting checked by the API.
+  const put = await app.request("/fs/group-sheet", { method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled: true, sheetUrl: LINK, autoPublish: false, flightCheck: true, defaultSeats: 0, infantFareMode: "percent", infantFareValue: 150 }) }, env);
+  assert.equal(put.status, 400);
 });

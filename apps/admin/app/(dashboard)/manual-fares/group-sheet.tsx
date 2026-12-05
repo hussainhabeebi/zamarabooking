@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API, apiHeaders } from "@/lib/api";
 
 type Settings = { enabled: boolean; sheetUrl: string; autoPublish: boolean; flightCheck: boolean; defaultSeats: number;
+  infantFareMode?: "free" | "fixed" | "percent"; infantFareValue?: number;
   lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[] } };
 type Check = { id: string; sheetRow: number | null; origin: string; destination: string; travelDate: string; airline: string | null;
   sheetFlightNumber: string | null; sheetDepartureTime: string | null; sheetArrivalTime: string | null;
@@ -74,7 +75,8 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
       {open && (
         <form style={{ marginTop: 12, display: "grid", gap: 10, borderTop: "1px solid #1e293b", paddingTop: 12 }} onSubmit={async (e) => {
           e.preventDefault();
-          const d = await call("", "PUT", { enabled: form.enabled, sheetUrl: form.sheetUrl, autoPublish: form.autoPublish, flightCheck: form.flightCheck, defaultSeats: Number(form.defaultSeats) || 0 }, "save");
+          const d = await call("", "PUT", { enabled: form.enabled, sheetUrl: form.sheetUrl, autoPublish: form.autoPublish, flightCheck: form.flightCheck, defaultSeats: Number(form.defaultSeats) || 0,
+            infantFareMode: form.infantFareMode ?? "free", infantFareValue: Number(form.infantFareValue) || 0 }, "save");
           if (d) { setMsg({ ok: true, text: "Saved." }); await load(); }
         }}>
           <label style={{ display: "grid", gap: 4 }}>Google Sheets link of the group fares tab
@@ -85,6 +87,17 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
             <label><input type="checkbox" checked={form.flightCheck} onChange={(e) => setForm({ ...form, flightCheck: e.target.checked })} /> Check flight numbers and times with the airline schedule</label>
             <label><input type="checkbox" checked={form.autoPublish} onChange={(e) => setForm({ ...form, autoPublish: e.target.checked })} /> Publish new rows on the website straight away</label>
             <label>Seats when “Available Seats” is empty <input style={{ ...input, width: 70 }} type="number" min={0} max={999} value={form.defaultSeats} onChange={(e) => setForm({ ...form, defaultSeats: Number(e.target.value) })} /></label>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            Infant fare (when the sheet has no “Infant Fare” column):
+            <select style={input} value={form.infantFareMode ?? "free"} onChange={(e) => setForm({ ...form, infantFareMode: e.target.value as Settings["infantFareMode"] })}>
+              <option value="free">Free</option><option value="fixed">Fixed amount</option><option value="percent">% of the adult fare</option>
+            </select>
+            {form.infantFareMode && form.infantFareMode !== "free" && (
+              <input style={{ ...input, width: 110 }} type="number" min={0} max={form.infantFareMode === "percent" ? 100 : 1000000} value={form.infantFareValue ?? 0}
+                onChange={(e) => setForm({ ...form, infantFareValue: Number(e.target.value) })} placeholder={form.infantFareMode === "percent" ? "e.g. 10" : "e.g. 5000"} />
+            )}
+            <span style={{ color: "#94a3b8" }}>{form.infantFareMode === "percent" ? "% (rounded)" : form.infantFareMode === "fixed" ? "in the fare's currency" : ""} · applied on the next sync. A “Child Fare” column in the sheet is used too, if added.</span>
           </div>
           <div style={{ color: "#94a3b8", lineHeight: 1.6 }}>
             Google service account: {data.serviceAccountEmail
