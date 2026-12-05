@@ -255,12 +255,12 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
     idWrites.push({ row: 0, col: cols.zamraId, value: ZAMRA_ID_HEADER });
   }
   const savedRows = await db.select().from(groupSheetRows).where(eq(groupSheetRows.tenantId, tenantId));
-  const fareOf = new Map((await db.select({ id: manualFares.id, origin: manualFares.origin, destination: manualFares.destination, travelDate: manualFares.travelDate, airline: manualFares.airline, flightNumber: manualFares.flightNumber })
+  const fareOf = new Map((await db.select({ id: manualFares.id, origin: manualFares.origin, destination: manualFares.destination, travelDate: manualFares.travelDate, airline: manualFares.airline, flightNumber: manualFares.flightNumber, departureTime: manualFares.departureTime })
     .from(manualFares).where(and(eq(manualFares.tenantId, tenantId), eq(manualFares.source, "GROUP_SHEET")))).map((f) => [f.id, f]));
-  const keyFare = new Map<string, { ident: string; flightNumber: string }>();
+  const keyFare = new Map<string, { ident: string; flightNumber: string; departureTime: string }>();
   for (const g of savedRows) {
     const f = g.manualFareId ? fareOf.get(g.manualFareId) : undefined;
-    if (f) keyFare.set(g.rowKey, { ident: identity({ origin: f.origin, destination: f.destination, date: f.travelDate, airline: f.airline }), flightNumber: cleanFlightNumber(f.flightNumber) });
+    if (f) keyFare.set(g.rowKey, { ident: identity({ origin: f.origin, destination: f.destination, date: f.travelDate, airline: f.airline }), flightNumber: cleanFlightNumber(f.flightNumber), departureTime: f.departureTime ?? "" });
   }
   const entries: { i: number; key: string; given: string; r: SheetRow | string }[] = [];
   const seen = new Set<string>();
@@ -273,14 +273,19 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
     entries.push({ i, key, given, r: readRow(cells, cols, i, key) });
   }
   const moved = new Set(entries.filter((e) => e.key && typeof e.r !== "string" && keyFare.has(e.key) && keyFare.get(e.key)!.ident !== identity(e.r)).map((e) => e.key));
-  const free = new Map<string, { key: string; flightNumber: string }[]>();   // fares no row holds now, by route / date / airline
-  for (const [key, f] of keyFare) if (!seen.has(key) || moved.has(key)) free.set(f.ident, [...(free.get(f.ident) ?? []), { key, flightNumber: f.flightNumber }]);
+  const free = new Map<string, { key: string; flightNumber: string; departureTime: string }[]>();   // fares no row holds now, by route / date / airline
+  for (const [key, f] of keyFare) if (!seen.has(key) || moved.has(key)) free.set(f.ident, [...(free.get(f.ident) ?? []), { key, flightNumber: f.flightNumber, departureTime: f.departureTime }]);
   for (const e of entries) {
     if (e.key && !moved.has(e.key)) continue;
     const r = e.r;
     if (typeof r !== "string") {
       const pool = free.get(identity(r)) ?? [];
-      const pick = (r.flightNumber ? pool.find((p) => p.flightNumber === r.flightNumber) : undefined) ?? (pool.length === 1 ? pool[0] : undefined);
+      // Same flight and time, else the only fare with that flight number or that time, else the only fare.
+      const only = (list: typeof pool) => (list.length === 1 ? list[0] : undefined);
+      const pick = pool.find((p) => r.flightNumber && r.departureTime && p.flightNumber === r.flightNumber && p.departureTime === r.departureTime)
+        ?? (r.flightNumber ? only(pool.filter((p) => p.flightNumber === r.flightNumber)) : undefined)
+        ?? (r.departureTime ? only(pool.filter((p) => p.departureTime === r.departureTime)) : undefined)
+        ?? only(pool);
       if (pick) pool.splice(pool.indexOf(pick), 1);
       e.key = r.key = pick?.key ?? newKey();
       if (e.given && e.key !== e.given) result.relinked++;
