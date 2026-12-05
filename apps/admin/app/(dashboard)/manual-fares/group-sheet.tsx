@@ -8,7 +8,7 @@ import { API, apiHeaders } from "@/lib/api";
 
 type Settings = { enabled: boolean; sheetUrl: string; autoPublish: boolean; flightCheck: boolean; defaultSeats: number;
   infantFareMode?: "free" | "fixed" | "percent"; infantFareValue?: number;
-  lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[] } };
+  lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[]; relinked?: number } };
 type Check = { id: string; sheetRow: number | null; origin: string; destination: string; travelDate: string; airline: string | null;
   sheetFlightNumber: string | null; sheetDepartureTime: string | null; sheetArrivalTime: string | null;
   apiFlightNumber: string | null; apiDepartureTime: string | null; apiArrivalTime: string | null; apiArrivalDayOffset: number | null };
@@ -57,7 +57,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
           {data.checks.length > 0 && <span style={{ marginLeft: 10, background: "#7c2d12", color: "#fed7aa", borderRadius: 999, padding: "2px 9px", fontSize: 12, fontWeight: 700 }}>{data.checks.length} flight check{data.checks.length > 1 ? "s" : ""} to review</span>}
           <div style={{ color: "#94a3b8", marginTop: 4 }}>
             {last ? <>Last sync {new Date(last.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: {last.ok
-              ? `${last.imported} group fares, ${last.filled} values filled in red, ${last.mismatches} to check, ${last.skipped} rows skipped${last.deactivated ? `, ${last.deactivated} removed` : ""}`
+              ? `${last.imported} group fares, ${last.filled} values filled in red, ${last.mismatches} to check, ${last.skipped} rows not on the website${last.deactivated ? `, ${last.deactivated} removed` : ""}${last.relinked ? `, ${last.relinked} Zamra IDs re-matched to their rows` : ""}`
               : <span style={{ color: "#fca5a5" }}>{last.errors[0]}</span>}</> : "Not synced yet."}
           </div>
         </div>
@@ -109,7 +109,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
           </div>
           <div><button style={btn} disabled={!!busy}>{busy === "save" ? "Saving…" : "Save"}</button></div>
           {last && last.errors.length > 0 && (
-            <details><summary style={{ cursor: "pointer" }}>Rows skipped / problems ({last.errors.length})</summary>
+            <details><summary style={{ cursor: "pointer" }}>Rows not on the website / problems ({last.errors.length})</summary>
               <ul style={{ margin: "6px 0 0 16px", color: "#fca5a5" }}>{last.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
             </details>
           )}
