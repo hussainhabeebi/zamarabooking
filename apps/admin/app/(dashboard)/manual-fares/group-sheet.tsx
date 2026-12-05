@@ -48,6 +48,11 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
   }
 
   if (!data || !form) return null;
+  // Same flight with exactly the same difference on several dates: decided together.
+  const groupKey = (c: Check) => [c.airline, c.origin, c.destination, c.sheetFlightNumber, c.sheetDepartureTime, c.sheetArrivalTime, c.apiFlightNumber, c.apiDepartureTime, c.apiArrivalTime].join("|");
+  const groups = new Map<string, number>();
+  for (const c of data.checks) groups.set(groupKey(c), (groups.get(groupKey(c)) ?? 0) + 1);
+  const sameCount = (c: Check) => groups.get(groupKey(c)) ?? 1;
   const s = data.settings, last = s.lastSync;
   return (
     <div style={card}>
@@ -124,7 +129,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr>{["Row", "Flight", "Date", "In the sheet", "Airline schedule", ""].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
               <tbody>
-                {data.checks.map((c) => (
+                {data.checks.map((c) => { const n = sameCount(c); return (
                   <tr key={c.id}>
                     <td style={td}>{c.sheetRow ?? "—"}</td>
                     <td style={td}>{c.airline} {c.origin} → {c.destination}</td>
@@ -138,9 +143,22 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
                     <td style={{ ...td, whiteSpace: "nowrap" }}>
                       <button style={{ ...btn, padding: "5px 10px" }} disabled={!!busy} onClick={async () => { if (await call(`/checks/${c.id}`, "POST", { decision: "accept" }, c.id)) { await load(); onImported(); } }}>Accept</button>{" "}
                       <button style={{ ...ghost, padding: "5px 10px" }} disabled={!!busy} onClick={async () => { if (await call(`/checks/${c.id}`, "POST", { decision: "keep" }, c.id)) await load(); }}>Keep mine</button>
+                      {n > 1 && <div style={{ marginTop: 4, fontSize: 12 }}>
+                        <span style={{ color: "#94a3b8" }}>All {n} dates: </span>
+                        <button style={{ ...btn, padding: "2px 8px", fontSize: 12 }} disabled={!!busy} onClick={async () => {
+                          if (!confirm(`Accept the airline schedule for all ${n} dates of ${fmtFn(c.sheetFlightNumber)} ${c.origin} → ${c.destination}? The sheet is updated in red.`)) return;
+                          const d = await call(`/checks/${c.id}`, "POST", { decision: "accept", sameFlight: true }, c.id);
+                          if (d) { setMsg({ ok: true, text: `Accepted ${d.decided} date(s)${d.skipped?.length ? `; ${d.skipped.length} skipped (row changed): sync and check again` : ""}.` }); await load(); onImported(); }
+                        }}>Accept all</button>{" "}
+                        <button style={{ ...ghost, padding: "2px 8px", fontSize: 12 }} disabled={!!busy} onClick={async () => {
+                          if (!confirm(`Keep the sheet's values for all ${n} dates of ${fmtFn(c.sheetFlightNumber)} ${c.origin} → ${c.destination}?`)) return;
+                          const d = await call(`/checks/${c.id}`, "POST", { decision: "keep", sameFlight: true }, c.id);
+                          if (d) { setMsg({ ok: true, text: `Kept the sheet's values for ${d.decided} date(s).` }); await load(); }
+                        }}>Keep mine for all</button>
+                      </div>}
                     </td>
                   </tr>
-                ))}
+                ); })}
               </tbody>
             </table>
           </div>

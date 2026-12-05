@@ -424,3 +424,30 @@ test("rows without flight number / times: why they wait; quota stops the check; 
   assert.equal(n, 1);
   assert.match(r.errors[0], /Flight check paused.*plan limit reached/);
 });
+
+test("Accept all / Keep mine for all: the same flight with the same difference on several dates, decided once", async () => {
+  const ix = (date: string) => flight("IX381", "CCJ", "DOH", date, "10:40", "12:40");
+  const sch = fakeSchedule([...SCHEDULE, ix("2026-12-19"), ix("2026-12-20"), ix("2026-12-21")]);
+  const row = (date: string, dep = "10:35") => ["CCJ → DOH", "AIR INDIA EXPRESS (IX)", "IX 381", date, dep, "12:20", "20000", "INR", "9", "", ""];
+  const s = fakeSheet([HEADER, row("2026-12-19"), row("2026-12-20"), row("2026-12-21", "10:30"), ...sheetRows().slice(1)]);
+  await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: NOW });
+  const pending = async () => (await pg.query<any>(`SELECT * FROM flight_checks WHERE status = 'PENDING' ORDER BY travel_date`)).rows;
+  let p = await pending();
+  assert.equal(p.length, 4);   // 3 × IX 381 + the SV row
+  const first = p.find((x: any) => x.travel_date === "2026-12-19");
+  // Accept all: the two dates with exactly 10:35 → 12:20 are fixed together; 21 Dec (typed 10:30) and the SV row stay.
+  const r: any = await decideFlightCheck(env, db, T, first.id, "accept", null, { sheets: s.sheets }, { sameFlight: true });
+  assert.equal(r.ok, true); assert.equal(r.decided, 2);
+  assert.deepEqual([s.table[1][4], s.table[1][5], s.table[2][4], s.table[2][5]], ["10:40", "12:40", "10:40", "12:40"]);
+  assert.ok(s.red.has("1:4") && s.red.has("2:5"));
+  assert.equal(s.table[3][4], "10:30");
+  p = await pending();
+  assert.deepEqual(p.map((x: any) => x.travel_date), ["2026-12-06", "2026-12-21"]);
+  const ixFares = (await fares()).filter((x: any) => x.flight_number === "IX381");
+  assert.deepEqual(ixFares.map((x: any) => x.departure_time).sort(), ["10:30", "10:40", "10:40"]);
+  // Keep mine for all on a single remaining check only keeps that one.
+  const k: any = await decideFlightCheck(env, db, T, p.find((x: any) => x.travel_date === "2026-12-21").id, "keep", null, { sheets: s.sheets }, { sameFlight: true });
+  assert.equal(k.decided, 1);
+  assert.equal((await pending()).length, 1);
+  assert.equal((await pg.query<any>(`SELECT count(*) AS n FROM audit_logs WHERE action LIKE 'FLIGHT_CHECK_%'`)).rows[0].n, 3);
+});

@@ -290,9 +290,10 @@ flightSourcesAdminRoutes.post("/group-sheet/sync", async (c) => {
   return c.json(result, result.ok ? 200 : 422);
 });
 
-flightSourcesAdminRoutes.post("/group-sheet/checks/:id", zValidator("json", z.object({ decision: z.enum(["accept", "keep"]) })), async (c) => {
+flightSourcesAdminRoutes.post("/group-sheet/checks/:id", zValidator("json", z.object({ decision: z.enum(["accept", "keep"]), sameFlight: z.boolean().optional() })), async (c) => {
   try {
-    const r = await decideFlightCheck(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"), c.req.valid("json").decision, c.get("userId") ?? null);
+    const { decision, sameFlight } = c.req.valid("json");
+    const r = await decideFlightCheck(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"), decision, c.get("userId") ?? null, {}, { sameFlight });
     if (!r.ok) return c.json({ error: r.error }, r.status as 400);
     return c.json(r);
   } catch (err) {

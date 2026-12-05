@@ -488,15 +488,29 @@ export async function listFlightChecks(db: Db, tenantId: string) {
  * Accept: the schedule's flight number / times are written into the sheet in red, then the sheet is
  * synced so the group fare follows. Keep mine: the sheet stays; these exact values are not flagged again.
  */
-export async function decideFlightCheck(env: Env, db: Db, tenantId: string, id: string, decision: "accept" | "keep", userId: string | null, deps: SyncDeps = {}) {
+export async function decideFlightCheck(env: Env, db: Db, tenantId: string, id: string, decision: "accept" | "keep", userId: string | null, deps: SyncDeps = {}, opts: { sameFlight?: boolean } = {}) {
   const [check] = await db.select().from(flightChecks).where(and(eq(flightChecks.id, id), eq(flightChecks.tenantId, tenantId))).limit(1);
   if (!check) return { ok: false as const, status: 404, error: "Flight check not found" };
   if (check.status !== "PENDING") return { ok: false as const, status: 409, error: "This flight check was already decided or replaced by a newer one." };
-  const [g] = await db.select().from(groupSheetRows).where(and(eq(groupSheetRows.tenantId, tenantId), eq(groupSheetRows.rowKey, check.rowKey))).limit(1);
-  const sheetSig = `${check.sheetFlightNumber ?? ""}|${check.sheetDepartureTime ?? ""}|${check.sheetArrivalTime ?? ""}`;
+  // "For all dates": the other pending checks of the same flight with exactly the same difference.
+  const same = (x: typeof check) => x.airline === check.airline && x.origin === check.origin && x.destination === check.destination
+    && x.sheetFlightNumber === check.sheetFlightNumber && x.sheetDepartureTime === check.sheetDepartureTime && x.sheetArrivalTime === check.sheetArrivalTime
+    && x.apiFlightNumber === check.apiFlightNumber && x.apiDepartureTime === check.apiDepartureTime && x.apiArrivalTime === check.apiArrivalTime;
+  const checks = opts.sameFlight
+    ? (await db.select().from(flightChecks).where(and(eq(flightChecks.tenantId, tenantId), eq(flightChecks.status, "PENDING"),
+        eq(flightChecks.origin, check.origin), eq(flightChecks.destination, check.destination)))).filter(same)
+    : [check];
+  const stateOf = new Map((await db.select().from(groupSheetRows).where(and(eq(groupSheetRows.tenantId, tenantId),
+    inArray(groupSheetRows.rowKey, [...new Set(checks.map((x) => x.rowKey))])))).map((g) => [g.rowKey, g]));
+  const sig = (fn: string | null, dep: string | null, arr: string | null) => `${fn ?? ""}|${dep ?? ""}|${arr ?? ""}`;
 
+  const done: typeof checks = [];
+  const skipped: string[] = [];
   if (decision === "keep") {
-    await saveRowState(db, tenantId, check.rowKey, g, { keptSignature: sheetSig, checkStatus: "KEPT", checkNote: "Staff kept the typed flight number / times" });
+    for (const x of checks) {
+      await saveRowState(db, tenantId, x.rowKey, stateOf.get(x.rowKey), { keptSignature: sig(x.sheetFlightNumber, x.sheetDepartureTime, x.sheetArrivalTime), checkStatus: "KEPT", checkNote: "Staff kept the typed flight number / times" });
+      done.push(x);
+    }
   } else {
     const settings = await getGroupSheetSettings(env, tenantId);
     const ref = sheetRef(settings.sheetUrl);
@@ -505,28 +519,39 @@ export async function decideFlightCheck(env: Env, db: Db, tenantId: string, id: 
     const title = await sheets.tabTitle(ref.spreadsheetId, ref.gid);
     const table = await sheets.readTab(ref.spreadsheetId, title);
     const { cols } = mapColumns(table[0] ?? []);
-    const rowIdx = cols.zamraId === undefined ? -1 : table.findIndex((r, i) => i > 0 && String(r[cols.zamraId!] ?? "").trim() === check.rowKey);
-    if (rowIdx < 0) return { ok: false as const, status: 409, error: "This row is no longer in the sheet." };
-    const now = readRow(table[rowIdx], cols, rowIdx, check.rowKey);
-    if (typeof now === "string" || identity(now) !== identity({ origin: check.origin, destination: check.destination, date: check.travelDate, airline: check.airline ?? now.airline }))
-      return { ok: false as const, status: 409, error: "This sheet row now has a different route, date or airline. Click Sync sheet now and check again." };
+    const rowOf = new Map<string, number>();
+    if (cols.zamraId !== undefined) table.forEach((r, i) => { const k = String(r[cols.zamraId!] ?? "").trim(); if (i > 0 && k && !rowOf.has(k)) rowOf.set(k, i); });
     const writes: CellWrite[] = [];
-    if (check.apiFlightNumber) writes.push({ row: rowIdx, col: cols.flightNumber!, value: displayFlightNumber(check.apiFlightNumber), red: true });
-    if (check.apiDepartureTime) writes.push({ row: rowIdx, col: cols.departure!, value: check.apiDepartureTime, red: true });
-    if (check.apiArrivalTime) writes.push({ row: rowIdx, col: cols.arrival!, value: check.apiArrivalTime, red: true });
+    for (const x of checks) {
+      const rowIdx = rowOf.get(x.rowKey) ?? -1;
+      const now = rowIdx < 0 ? null : readRow(table[rowIdx], cols, rowIdx, x.rowKey);
+      if (!now || typeof now === "string" || identity(now) !== identity({ origin: x.origin, destination: x.destination, date: x.travelDate, airline: x.airline ?? now.airline })) {
+        skipped.push(x.travelDate);
+        continue;
+      }
+      if (x.apiFlightNumber) writes.push({ row: rowIdx, col: cols.flightNumber!, value: displayFlightNumber(x.apiFlightNumber), red: true });
+      if (x.apiDepartureTime) writes.push({ row: rowIdx, col: cols.departure!, value: x.apiDepartureTime, red: true });
+      if (x.apiArrivalTime) writes.push({ row: rowIdx, col: cols.arrival!, value: x.apiArrivalTime, red: true });
+      done.push(x);
+    }
+    if (!done.length) return { ok: false as const, status: 409, error: rowOf.has(check.rowKey)
+      ? "This sheet row now has a different route, date or airline. Click Sync sheet now and check again."
+      : "This row is no longer in the sheet." };
     await sheets.writeCells(ref.spreadsheetId, title, ref.gid, writes);
-    await saveRowState(db, tenantId, check.rowKey, g, {
-      apiFlightNumber: check.apiFlightNumber, apiDepartureTime: check.apiDepartureTime, apiArrivalTime: check.apiArrivalTime, apiArrivalDayOffset: check.apiArrivalDayOffset,
-      checkedSignature: `${check.apiFlightNumber ?? ""}|${check.apiDepartureTime ?? ""}|${check.apiArrivalTime ?? ""}`, checkedAt: new Date(),
+    for (const x of done) await saveRowState(db, tenantId, x.rowKey, stateOf.get(x.rowKey), {
+      apiFlightNumber: x.apiFlightNumber, apiDepartureTime: x.apiDepartureTime, apiArrivalTime: x.apiArrivalTime, apiArrivalDayOffset: x.apiArrivalDayOffset,
+      checkedSignature: sig(x.apiFlightNumber, x.apiDepartureTime, x.apiArrivalTime), checkedAt: new Date(),
       checkStatus: "OK", checkNote: "Accepted the airline schedule",
     });
   }
-  await db.update(flightChecks).set({ status: decision === "accept" ? "ACCEPTED" : "KEPT", decidedBy: userId, decidedAt: new Date() }).where(eq(flightChecks.id, id));
-  await audit(db, { tenantId, userId, action: decision === "accept" ? "FLIGHT_CHECK_ACCEPTED" : "FLIGHT_CHECK_KEPT", entity: "FlightCheck", entityId: id,
-    before: { flightNumber: check.sheetFlightNumber, departure: check.sheetDepartureTime, arrival: check.sheetArrivalTime },
-    after: decision === "accept" ? { flightNumber: check.apiFlightNumber, departure: check.apiDepartureTime, arrival: check.apiArrivalTime } : null });
+  for (const x of done) {
+    await db.update(flightChecks).set({ status: decision === "accept" ? "ACCEPTED" : "KEPT", decidedBy: userId, decidedAt: new Date() }).where(eq(flightChecks.id, x.id));
+    await audit(db, { tenantId, userId, action: decision === "accept" ? "FLIGHT_CHECK_ACCEPTED" : "FLIGHT_CHECK_KEPT", entity: "FlightCheck", entityId: x.id,
+      before: { flightNumber: x.sheetFlightNumber, departure: x.sheetDepartureTime, arrival: x.sheetArrivalTime, date: x.travelDate },
+      after: decision === "accept" ? { flightNumber: x.apiFlightNumber, departure: x.apiDepartureTime, arrival: x.apiArrivalTime } : null });
+  }
   const sync = decision === "accept" ? await syncGroupSheet(env, db, tenantId, { ...deps, schedule: null }) : null;
-  return { ok: true as const, sync };
+  return { ok: true as const, decided: done.length, skipped, sync };
 }
 
 /** Sheet state of the imported group fares (Admin table: "Sheet" badge, check status). */
