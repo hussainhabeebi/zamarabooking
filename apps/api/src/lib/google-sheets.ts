@@ -40,7 +40,11 @@ export interface CellWrite { row: number; col: number; value: string; red?: bool
 
 export class SheetsClient {
   private token: string | null = null;
-  constructor(private sa: ServiceAccount, private fetchImpl: typeof fetch = fetch) {}
+  // Workers' fetch must be called as a plain function (not as a method of this object: "Illegal invocation").
+  private readonly send: (input: string, init?: RequestInit) => Promise<Response>;
+  constructor(private sa: ServiceAccount, fetchImpl?: typeof fetch) {
+    this.send = fetchImpl ? (input, init) => fetchImpl(input, init) : (input, init) => fetch(input, init);
+  }
 
   private async accessToken() {
     if (this.token) return this.token;
@@ -50,7 +54,8 @@ export class SheetsClient {
       .setProtectedHeader({ alg: "RS256", typ: "JWT" })
       .setIssuer(this.sa.client_email).setAudience(TOKEN_URL).setIssuedAt(now).setExpirationTime(now + 3600)
       .sign(key);
-    const res = await this.fetchImpl(TOKEN_URL, {
+    const send = this.send;
+    const res = await send(TOKEN_URL, {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
     });
@@ -61,7 +66,8 @@ export class SheetsClient {
   }
 
   async call<T>(url: string, init: RequestInit = {}): Promise<T> {
-    const res = await this.fetchImpl(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await this.accessToken()}`, "Content-Type": "application/json" } });
+    const send = this.send;
+    const res = await send(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await this.accessToken()}`, "Content-Type": "application/json" } });
     const d = await res.json().catch(() => ({})) as T & { error?: { message?: string; status?: string } };
     if (!res.ok) {
       const msg = d.error?.message ?? `HTTP ${res.status}`;

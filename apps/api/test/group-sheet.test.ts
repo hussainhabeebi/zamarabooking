@@ -267,3 +267,27 @@ test("Google client: signs in with the service account key, reads the tab, write
   assert.equal(calls.filter((x) => x.url.includes("oauth2")).length, 1);   // one sign-in per sync
   await assert.rejects(c.call("https://sheets.googleapis.com/v4/spreadsheets/X/other"), /Share the sheet with zamra-sheets@p\.iam\.gserviceaccount\.com as Editor/);
 });
+
+test("Google and schedule clients call the global fetch as a plain function (Cloudflare 'Illegal invocation')", async () => {
+  const { SheetsClient } = await import("../src/lib/google-sheets.js");
+  const { aeroDataBox } = await import("../src/lib/flight-schedule.js");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const real = globalThis.fetch;
+  const seen: string[] = [];
+  // Like Workers: throws when called as a method of another object.
+  globalThis.fetch = function (this: unknown, url: any) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation: function called with incorrect `this` reference.");
+    seen.push(String(url));
+    if (String(url).includes("oauth2")) return Promise.resolve(Response.json({ access_token: "tok" }));
+    if (String(url).includes("rapidapi")) return Promise.resolve(Response.json([]));
+    return Promise.resolve(Response.json({ sheets: [{ properties: { sheetId: 5, title: "Tab" } }] }));
+  } as typeof fetch;
+  try {
+    assert.equal(await new SheetsClient({ client_email: "a@b.iam.gserviceaccount.com", private_key: pem }).tabTitle("ID", 5), "Tab");
+    assert.deepEqual(await aeroDataBox("key").byNumber("SV713", "2026-12-06"), []);
+    assert.equal(seen.length, 3);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
