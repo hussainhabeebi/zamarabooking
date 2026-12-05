@@ -29,8 +29,8 @@ import { parseBookingDetails } from "./lib/trips.js";
 import { buildBookingConfirmationMessage } from "./lib/notify.js";
 import { emailLayout, getEmailSettings, sendMail } from "./lib/email.js";
 import { emailShell, escapeHtml, money, notifyCustomer, sendCustomerWhatsApp, WEB_URL } from "./lib/customer-notify.js";
-import { isOfflineSupplier, takeManualSeats } from "./lib/flight-sources.js";
-import { sendPaymentReceived, sendTicketIssued } from "./lib/whatsapp-automation.js";
+import { getManualSettings, isOfflineSupplier, takeManualSeats } from "./lib/flight-sources.js";
+import { sendGroupBookingAlert, sendPaymentReceived, sendTicketIssued } from "./lib/whatsapp-automation.js";
 import { sendPurchaseConversion } from "./lib/ads-tracking.js";
 import { confirmGroupSeats } from "./lib/group-fares.js";
 import { bookOnAkbar } from "./lib/akbar-booking-runner.js";
@@ -535,6 +535,13 @@ async function recordOfflinePayment(
           ? "Group fare OVERSOLD: paid after the seat hold expired and the seats were sold to someone else. Confirm a seat with the group supplier or refund the customer."
           : "Group fare: the seat hold for this booking could not be confirmed. Check the seats left on the fare in Admin → Manual fares before issuing the ticket.",
         { outcome }).catch(() => {});
+    }
+    // Staff WhatsApp alert (Admin → Manual fares → "WhatsApp alerts for group bookings"). Never throws.
+    try {
+      const phones = (await getManualSettings(env, booking.tenantId)).groupAlertPhones ?? [];
+      await sendGroupBookingAlert(env, db as never, booking, phones, outcome);
+    } catch (err) {
+      console.error(`[group-alert] booking ${booking.id}:`, err);
     }
   } else if (booking.supplier === "MANUAL" && typeof flightData.id === "string") {
     await takeManualSeats(db, booking.tenantId, flightData.id, booking.adultCount + booking.childCount)

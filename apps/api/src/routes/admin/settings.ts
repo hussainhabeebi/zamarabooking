@@ -227,7 +227,7 @@ const whatsappSchema = z.object({
     businessAccountId: z.string().trim().optional(),
     apiVersion:        z.string().trim().regex(/^(v\d+\.\d+)?$/, "API version looks like v21.0").optional(),
   }).optional(),
-  templates: z.record(z.enum(["fare_drop", "booking_confirmation", "otp", "payment_received", "ticket_issued", "trip_reminder", "booking_reminder"]), z.object({
+  templates: z.record(z.enum(["fare_drop", "booking_confirmation", "otp", "payment_received", "ticket_issued", "trip_reminder", "booking_reminder", "group_booking_alert"]), z.object({
     name:     z.string().trim().max(512),
     language: z.string().trim().max(15),
   })).optional(),

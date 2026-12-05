@@ -462,3 +462,17 @@ test("the website switch is saved with the manual fare settings and audited", as
   const log = (await pg.query<any>(`SELECT action FROM audit_logs WHERE entity = 'ManualFareSettings'`)).rows;
   assert.deepEqual(log.map((l) => l.action), ["GROUP_FARES_DISABLED"]);
 });
+
+test("group booking WhatsApp numbers: checked, normalised, kept by other saves, audited", async () => {
+  const admin = adminApi();
+  const key = `admin_settings:${T}:integration:manual`;
+  const bad = await send(admin, "PUT", "/manual", { enabled: true, sheetUrl: "", autoSync: true, groupAlertPhones: ["12"] });
+  assert.equal(bad.status, 400);
+  assert.equal((await send(admin, "PUT", "/manual", { enabled: true, sheetUrl: "", autoSync: true, groupAlertPhones: ["98466 06758", "+919846606758", ""] })).status, 200);
+  assert.deepEqual(JSON.parse(env.TENANT_CACHE_KV.store.get(key)).groupAlertPhones, ["+919846606758"]);
+  // The settings form and the website switch don't send the numbers: they stay.
+  await send(admin, "PUT", "/manual", { enabled: true, sheetUrl: "", autoSync: true, groupFares: true });
+  assert.deepEqual(JSON.parse(env.TENANT_CACHE_KV.store.get(key)).groupAlertPhones, ["+919846606758"]);
+  const log = (await pg.query<any>(`SELECT action FROM audit_logs WHERE action = 'GROUP_ALERT_PHONES_CHANGED'`)).rows;
+  assert.equal(log.length, 1);
+});

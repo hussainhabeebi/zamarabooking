@@ -18,6 +18,7 @@ import {
 } from "../../lib/flight-sources.js";
 import { groupFareHasBookings, groupSeatStats, validateGroupFareFields } from "../../lib/group-fares.js";
 import { audit } from "../../lib/agent-program.js";
+import { normalizeWaPhone } from "../../lib/whatsapp-cloud.js";
 
 export const flightSourcesAdminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -222,15 +223,28 @@ flightSourcesAdminRoutes.put("/manual", zValidator("json", z.object({
   sheetUrl: z.string().trim().max(1000),
   autoSync: z.boolean(),
   groupFares: z.boolean().optional(),   // group fares on the website (Admin → Manual fares)
+  // Staff WhatsApp numbers for paid group bookings (Admin → Manual fares); up to 5.
+  groupAlertPhones: z.array(z.string().trim().max(24)).max(5).optional(),
 })), async (c) => {
   fullAdminOnly(c.get("userRole"));
   const body = c.req.valid("json");
+  if (body.groupAlertPhones) {
+    const phones = body.groupAlertPhones.filter(Boolean);
+    const bad = phones.find((p) => !normalizeWaPhone(p));
+    if (bad) return c.json({ error: `"${bad}" is not a valid WhatsApp number. Use a 10-digit Indian mobile or +country code.` }, 400);
+    body.groupAlertPhones = [...new Set(phones.map((p) => `+${normalizeWaPhone(p)}`))];
+  }
   if (body.sheetUrl && !sheetCsvUrl(body.sheetUrl)) return c.json({ error: "The sheet link must be an https:// Google Sheets link." }, 400);
   const saved = await getManualSettings(c.env, c.get("tenantId"));
   await saveManualSettings(c.env, c.get("tenantId"), { ...saved, ...body });
   if (body.groupFares !== undefined && body.groupFares !== !!saved.groupFares) {
     await audit(c.get("db"), { tenantId: c.get("tenantId"), userId: c.get("userId"), action: body.groupFares ? "GROUP_FARES_ENABLED" : "GROUP_FARES_DISABLED",
       entity: "ManualFareSettings", entityId: c.get("tenantId"), before: { groupFares: !!saved.groupFares }, after: { groupFares: body.groupFares } });
+  }
+  const before = (saved.groupAlertPhones ?? []).join(",");
+  if (body.groupAlertPhones && body.groupAlertPhones.join(",") !== before) {
+    await audit(c.get("db"), { tenantId: c.get("tenantId"), userId: c.get("userId"), action: "GROUP_ALERT_PHONES_CHANGED",
+      entity: "ManualFareSettings", entityId: c.get("tenantId"), before: { groupAlertPhones: saved.groupAlertPhones ?? [] }, after: { groupAlertPhones: body.groupAlertPhones } });
   }
   return c.json({ ok: true });
 });

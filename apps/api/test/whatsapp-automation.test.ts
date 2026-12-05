@@ -1,7 +1,7 @@
 import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
-import { runWhatsAppReminders, sendPaymentReceived, sendTicketIssued } from "../src/lib/whatsapp-automation.js";
+import { groupAlertSeats, runWhatsAppReminders, sendGroupBookingAlert, sendPaymentReceived, sendTicketIssued } from "../src/lib/whatsapp-automation.js";
 import { updateDeliveryStatus } from "../src/routes/webhooks/whatsapp.js";
 import { setWaOptOut } from "../src/lib/whatsapp-cloud.js";
 
@@ -101,4 +101,29 @@ test("no trip reminders before 08:00 India time", async () => {
   await addBooking("trip", { status: "TICKETED", pnr: "PNR1", dep: "2026-12-20" });
   const r = await runWhatsAppReminders(env, db, Date.parse("2026-12-19T00:30:00Z"));   // 06:00 IST
   assert.equal(r.tripReminders, 0);
+});
+
+test("group fare paid: staff alert to each saved number, template, once per booking and number", async () => {
+  await addBooking("b-group", { status: "CONFIRMED", paid: true });
+  await pg.query(`UPDATE bookings SET supplier = 'MANUAL', adult_count = 3, flight_data = $1 WHERE id = 'b-group'`,
+    [JSON.stringify({ airlineName: "IndiGo", flightNumber: "6E1401", departureTime: "2026-12-20T04:35:00", offline: { groupFare: true } })]);
+  await pg.query(`INSERT INTO booking_passengers (booking_id, passenger_type, first_name, last_name) VALUES ('b-group', 'ADULT', 'Faisal', 'K')`);
+  const b = await booking("b-group");
+  const r = await sendGroupBookingAlert(env, db, b, ["+919846606758", "+919800000099"], "SOLD");
+  await sendGroupBookingAlert(env, db, b, ["+919846606758"], "ALREADY_SOLD");   // queue retry: not sent again
+  assert.equal(r.sent, 2);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent.map((m) => m.to).sort(), ["919800000099", "919846606758"]);
+  assert.equal(sent[0].template.name, "zamra_group_booking_alert");
+  const params = sent[0].template.components[0].parameters.map((p: any) => p.text);
+  assert.equal(params.length, 8);
+  assert.equal(params[0], "CCJ → DXB");
+  assert.ok(params[1].endsWith("04:35"));
+  assert.deepEqual(params.slice(2), ["IndiGo 6E1401", "3", "Faisal K, +919847012345", "₹18,500", "B-GROUP", "Confirmed"]);
+  const log = await rows(`SELECT category, status FROM whatsapp_logs WHERE booking_id = 'b-group'`);
+  assert.deepEqual(log.map((l) => [l.category, l.status]), [["staff", "SENT"], ["staff", "SENT"]]);
+  // No numbers saved: nothing sent.
+  assert.deepEqual(await sendGroupBookingAlert(env, db, b, [], "SOLD"), { sent: 0 });
+  assert.match(groupAlertSeats("OVERSOLD"), /^OVERSOLD/);
+  assert.match(groupAlertSeats("NO_HOLD"), /^Not confirmed/);
 });
