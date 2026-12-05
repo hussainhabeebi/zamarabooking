@@ -367,3 +367,60 @@ test("infant fare setting, Child / Infant Fare columns, airline names, bulk publ
     body: JSON.stringify({ enabled: true, sheetUrl: LINK, autoPublish: false, flightCheck: true, defaultSeats: 0, infantFareMode: "percent", infantFareValue: 150 }) }, env);
   assert.equal(put.status, 400);
 });
+
+test("sorted or pasted-over sheet: each fare stays on its own flight, no duplicates", async () => {
+  const s = fakeSheet(sheetRows());
+  const sch = fakeSchedule(SCHEDULE);
+  await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: NOW });
+  const before = await fares();
+  const idOf = (fn: string) => before.find((x: any) => x.flight_number === fn).id;
+  const [sv713, sv715ish, ov] = [idOf("SV713"), before.find((x: any) => x.departure_time === "10:00").id, idOf("OV123")];
+  // Rows A–K re-sorted (rows 2 and 4 swapped) while the Zamra ID column stayed put.
+  const swap = (a: number, b: number) => { for (let c = 0; c < 11; c++) [s.table[a][c], s.table[b][c]] = [s.table[b][c], s.table[a][c]]; };
+  swap(1, 3);
+  let r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: new Date(NOW.getTime() + 3_600_000) });
+  assert.equal(r.ok, true, r.errors.join("; "));
+  assert.equal(r.relinked, 2);
+  let f = await fares();
+  assert.equal(f.length, 3); assert.equal(r.deactivated, 0);
+  assert.deepEqual([f.find((x: any) => x.id === sv713).flight_number, f.find((x: any) => x.id === ov).flight_number], ["SV713", "OV123"]);
+  assert.ok(f.every((x: any) => x.is_active));
+  // The IDs in the sheet now follow the rows.
+  const keyOf = async (id: string) => (await pg.query<any>(`SELECT row_key FROM group_sheet_rows WHERE manual_fare_id = $1`, [id])).rows[0].row_key;
+  assert.equal(s.table[3][11], await keyOf(sv713)); assert.equal(s.table[1][11], await keyOf(ov));
+  // Whole list pasted again without the Zamra IDs: the same fares are found again.
+  for (const row of s.table.slice(1)) row[11] = "";
+  r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: new Date(NOW.getTime() + 7_200_000) });
+  f = await fares();
+  assert.equal(f.length, 3); assert.equal(r.deactivated, 0);
+  assert.deepEqual(f.map((x: any) => x.id).sort(), [sv713, sv715ish, ov].sort());
+  // A row changed to another date under the same ID: a new fare; the old one comes off the website.
+  s.table[3][3] = "2026-12-09";
+  r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: new Date(NOW.getTime() + 10_800_000) });
+  f = await fares();
+  assert.equal(f.length, 4); assert.equal(r.deactivated, 1);
+  assert.equal(f.find((x: any) => x.id === sv713).travel_date, "2026-12-06");
+  assert.equal(f.find((x: any) => x.id === sv713).is_active, 0);
+});
+
+test("rows without flight number / times: why they wait; quota stops the check; soonest first", async () => {
+  const rows = [HEADER,
+    ["CCJ → JED", "SAUDI AIRLINES (SV)", "", "2026-12-20", "", "", "40000", "INR", "", "", ""],
+    ["CCJ → JED", "SAUDI AIRLINES (SV)", "", "2026-12-06", "", "", "40000", "INR", "", "", ""],
+    ["COK → JED", "SAUDI AIRLINES (SV)", "", "2026-12-08", "", "", "40000", "INR", "", "", ""],
+  ];
+  const s = fakeSheet(rows);
+  const sch = fakeSchedule(SCHEDULE);
+  // One lookup an hour: the soonest date (06 Dec, two SV flights → can't tell which) goes first.
+  let r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: NOW, maxLookups: 1 });
+  assert.ok(sch.calls.every((c) => c.includes("2026-12-06")));
+  assert.match(r.errors[0], /3 upcoming rows are not on the website yet.*2 waiting for the flight check.*1 not found in the airline schedule/);
+  assert.ok(r.errors.some((e) => /Row 3: .*not found in the airline schedule: type the flight number/.test(e)));
+  assert.ok(r.errors.some((e) => /Row 2: .*waiting for the flight check/.test(e)));
+  // Plan limit reached: stops at the first refusal instead of trying every row.
+  let n = 0;
+  const limited: ScheduleClient = { async byNumber() { n++; throw new Error("Flight schedule API: HTTP 429 Too many requests"); }, async departures() { n++; throw new Error("Flight schedule API: HTTP 429 Too many requests"); } };
+  r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: limited, now: new Date(NOW.getTime() + 3_600_000) });
+  assert.equal(n, 1);
+  assert.match(r.errors[0], /Flight check paused.*plan limit reached/);
+});

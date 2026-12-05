@@ -73,7 +73,15 @@ Each row is looked up once, then again only when its flight number or times chan
 - **Set in Admin and kept:** Published, title, description, min / max travellers, child fare (unless the sheet has a Child Fare) and refundable.
 - **Infant fare:** from the sheet's Infant Fare column, else the Infant fare setting. It is not edited per fare.
 - Rows deleted from the sheet, departed, or no longer readable are **deactivated**, never deleted. Bookings keep their fare.
-- Rows that can't be read are listed under "Rows skipped / problems", with the reason.
+- Rows that can't be read are listed under "Rows not on the website / problems", with the reason.
+- Rows without a flight number or times wait for the flight check (up to 40 rows an hour, soonest
+  dates first). A row the airline schedule doesn't have (or with several flights that day and no time
+  typed) stays off the website until the flight number is typed. When the schedule API refuses
+  (plan limit, key), the check pauses until the next hour.
+- If a Zamra ID ends up on a row with another route, date or airline (rows sorted or pasted over
+  without the ID column), Zamra moves the ID back to the matching row, or gives the row a new ID.
+  A fare is never changed to a different flight; a row whose route, date or airline is edited
+  becomes a new fare and the old one comes off the website (bookings keep their copy).
 
 ## Seats
 
