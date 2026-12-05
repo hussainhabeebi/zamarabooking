@@ -1,0 +1,118 @@
+// Google Sheets API with a service account (GOOGLE_SERVICE_ACCOUNT_JSON, docs/group-sheet.md).
+// The sheet is shared with the service account's email as Editor. Only the cells Zamra fills are
+// written: values (as if typed) and, for API-filled flight data, red text.
+import { importPKCS8, SignJWT } from "jose";
+
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+const SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+
+export interface ServiceAccount { client_email: string; private_key: string }
+
+export function parseServiceAccount(json: string | undefined): ServiceAccount | null {
+  if (!json) return null;
+  try {
+    const sa = JSON.parse(json) as Partial<ServiceAccount>;
+    return sa.client_email && sa.private_key ? { client_email: sa.client_email, private_key: sa.private_key } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Spreadsheet ID and tab (gid) from a Google Sheets link. */
+export function sheetRef(link: string): { spreadsheetId: string; gid: number } | null {
+  let url: URL;
+  try { url = new URL(link.trim()); } catch { return null; }
+  const m = url.pathname.match(/^\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/);
+  if (url.hostname !== "docs.google.com" || !m) return null;
+  const gid = url.searchParams.get("gid") ?? url.hash.match(/gid=(\d+)/)?.[1] ?? "0";
+  return { spreadsheetId: m[1], gid: Number(gid) };
+}
+
+/** A1 column letters for a 0-based index (0 → A, 26 → AA). */
+export function columnLetter(i: number): string {
+  let s = "";
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+export interface CellWrite { row: number; col: number; value: string; red?: boolean }   // 0-based row / column
+
+export class SheetsClient {
+  private token: string | null = null;
+  constructor(private sa: ServiceAccount, private fetchImpl: typeof fetch = fetch) {}
+
+  private async accessToken() {
+    if (this.token) return this.token;
+    const key = await importPKCS8(this.sa.private_key, "RS256");
+    const now = Math.floor(Date.now() / 1000);
+    const assertion = await new SignJWT({ scope: SCOPE })
+      .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+      .setIssuer(this.sa.client_email).setAudience(TOKEN_URL).setIssuedAt(now).setExpirationTime(now + 3600)
+      .sign(key);
+    const res = await this.fetchImpl(TOKEN_URL, {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+    });
+    const d = await res.json().catch(() => ({})) as { access_token?: string; error_description?: string; error?: string };
+    if (!res.ok || !d.access_token) throw new Error(`Google sign-in failed: ${d.error_description ?? d.error ?? `HTTP ${res.status}`}`);
+    this.token = d.access_token;
+    return this.token;
+  }
+
+  async call<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.fetchImpl(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await this.accessToken()}`, "Content-Type": "application/json" } });
+    const d = await res.json().catch(() => ({})) as T & { error?: { message?: string; status?: string } };
+    if (!res.ok) {
+      const msg = d.error?.message ?? `HTTP ${res.status}`;
+      if (res.status === 403 || res.status === 404) {
+        throw new Error(`${msg}. Share the sheet with ${this.sa.client_email} as Editor.`);
+      }
+      throw new Error(msg);
+    }
+    return d;
+  }
+
+  /** The tab's title (ranges are addressed by title). */
+  async tabTitle(spreadsheetId: string, gid: number): Promise<string> {
+    const d = await this.call<{ sheets?: { properties: { sheetId: number; title: string } }[] }>(
+      `${SHEETS}/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`);
+    const tab = d.sheets?.find((s) => s.properties.sheetId === gid) ?? (gid === 0 ? d.sheets?.[0] : undefined);
+    if (!tab) throw new Error(`The sheet has no tab with gid ${gid}. Copy the link while the right tab is open.`);
+    return tab.properties.title;
+  }
+
+  /** Every row of the tab as shown in the sheet (formatted text). */
+  async readTab(spreadsheetId: string, title: string): Promise<string[][]> {
+    const range = encodeURIComponent(`'${title.replace(/'/g, "''")}'`);
+    const d = await this.call<{ values?: string[][] }>(`${SHEETS}/${encodeURIComponent(spreadsheetId)}/values/${range}?valueRenderOption=FORMATTED_VALUE&majorDimension=ROWS`);
+    return d.values ?? [];
+  }
+
+  /** Writes cells as if typed (dates / times keep the sheet's formats), then colours the red ones. */
+  async writeCells(spreadsheetId: string, title: string, gid: number, cells: CellWrite[]) {
+    if (!cells.length) return;
+    const tab = `'${title.replace(/'/g, "''")}'`;
+    await this.call(`${SHEETS}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
+      method: "POST",
+      body: JSON.stringify({
+        valueInputOption: "USER_ENTERED",
+        data: cells.map((c) => ({ range: `${tab}!${columnLetter(c.col)}${c.row + 1}`, values: [[c.value]] })),
+      }),
+    });
+    const red = cells.filter((c) => c.red);
+    if (!red.length) return;
+    await this.call(`${SHEETS}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
+      method: "POST",
+      body: JSON.stringify({
+        requests: red.map((c) => ({
+          repeatCell: {
+            range: { sheetId: gid, startRowIndex: c.row, endRowIndex: c.row + 1, startColumnIndex: c.col, endColumnIndex: c.col + 1 },
+            cell: { userEnteredFormat: { textFormat: { foregroundColor: { red: 0.85, green: 0, blue: 0 } } } },
+            fields: "userEnteredFormat.textFormat.foregroundColor",
+          },
+        })),
+      }),
+    });
+  }
+}

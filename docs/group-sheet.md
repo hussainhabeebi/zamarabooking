@@ -1,0 +1,84 @@
+# Group fares sheet
+
+This covers the client's Google Sheet of group fares ("Zamra Live Rates"). Zamra:
+
+- checks every row's flight number and timings against the airline schedule;
+- fills in what is missing, in **red text**;
+- never changes typed data without staff approval;
+- imports the rows as **group fares** on the website.
+
+Code: `apps/api/src/lib/group-sheet.ts`, `lib/google-sheets.ts`, `lib/flight-schedule.ts`; Admin → Manual fares → **Group fares sheet**. Database: migration `0009_group_sheet.sql`.
+
+## Set-up (once)
+
+1. **Google service account.**
+   1. In Google Cloud, create a project.
+   2. Enable the **Google Sheets API**.
+   3. Create a service account.
+   4. Add a **JSON key** to the service account and download it.
+   5. In Cloudflare → Workers → `zamra-api` → Settings → Variables and Secrets, add a **Secret** named `GOOGLE_SERVICE_ACCOUNT_JSON` whose value is the whole JSON file.
+   6. Share the sheet with the service account's email (`…@….iam.gserviceaccount.com`) as **Editor**. The sheet's owner must do this.
+2. **Airline schedule API.** Subscribe to AeroDataBox on RapidAPI, then add a **Secret** named `AERODATABOX_API_KEY` (optionally also `AERODATABOX_HOST`; the default is `aerodatabox.p.rapidapi.com`).
+3. **Admin → Manual fares → Group fares sheet → Settings.**
+   1. Paste the link of the tab, including `gid=`.
+   2. Tick **Read the sheet every hour**, then Save.
+   3. Click **Sync sheet now**.
+   4. Group fares only show on the website while **Group fares on the website** is On.
+
+The settings panel shows the service account's email, and whether each key is set.
+
+## Sheet columns
+
+Columns are found by their header name; their order doesn't matter.
+
+| Header | Use |
+|---|---|
+| Sector (From → To) | `CCJ → JED` (`->`, `-`, `/` or `to` also work) |
+| Airline | The airline code goes in brackets: `SAUDI AIRLINES (SV)`, or just `SV` |
+| Flight Number | `SV 713`. If it's empty, it is filled from the schedule |
+| Departure Date | `2026-12-06`, `06/12/2026`, `6-Dec-2026` or `Dec 6, 2026` |
+| Departure Time / Arrival Time | `09:55`, local times. If empty, filled from the schedule |
+| Group Fare Price | Per adult |
+| Currency | INR when empty |
+| Available Seats | See Seats |
+| Booking Deadline | A date, or a date and time. The sale ends then (India time; end of the day when there's no time) |
+| Baggage Allowance | `30 kg check-in + 7 kg cabin` |
+| **Zamra ID** | Added by Zamra after the last column. **Don't edit or delete it.** It keeps each row tied to its group fare and bookings when rows are sorted or moved |
+
+## Flight check (hourly)
+
+For each upcoming row (up to 330 days ahead), Zamra finds the scheduled flight. It looks it up by flight number if there is one. If not, it takes that airline's departure from the origin to the destination on that date that is closest to the typed departure time (within 3 hours).
+
+| In the sheet | What Zamra does |
+|---|---|
+| Empty flight number, departure or arrival | Writes the schedule's value in **red** |
+| A value Zamra filled before (still unchanged) | Updates it if the schedule changed, in red |
+| A **typed** value that differs from the schedule | Leaves the sheet as it is and lists the row under **Flight checks** in Admin |
+| Matches the schedule | Nothing |
+
+Flight checks:
+
+- **Accept** writes the schedule's values into the sheet in red and updates the group fare.
+- **Keep mine** leaves the sheet as it is. Those exact values aren't flagged again; if someone changes them, the row is checked again.
+
+Each row is looked up once, then again only when its flight number or times change, or after 7 days. At most 40 lookups run per hour. Every decision is written to the audit log.
+
+## Import as group fares
+
+- Every upcoming row that has a flight number, both times and a price becomes a group fare (source `GROUP_SHEET`).
+- New rows are **not published** unless **Publish new rows straight away** is ticked. Staff check them and tick Published.
+- **From the sheet on every sync:** price, currency, flight, times, baggage and the booking deadline.
+- **Set in Admin and kept:** Published, title, description, min / max travellers, child / infant fares and refundable.
+- Rows deleted from the sheet, departed, or no longer readable are **deactivated**, never deleted. Bookings keep their fare.
+- Rows that can't be read are listed under "Rows skipped / problems", with the reason.
+
+## Seats
+
+- **When "Available Seats" changes in the sheet** (including the first import): seats for sale = the sheet's number minus seats customers are paying for right now.
+- **Between changes:** Zamra's own count goes down as customers book. This assumes the sheet's owner updates "Available Seats" after Zamra's bookings (staff get a WhatsApp alert for every paid group booking).
+- **When "Available Seats" is empty:** the fare gets the "Seats when Available Seats is empty" setting. The default is 0, meaning the fare is listed but can't be booked until seats are entered.
+
+## Release
+
+- Run **Release - API + Admin from main** with `allowed_migrations=0009_group_sheet.sql` (new tables only).
+- Rollback: redeploy the previous API / Admin versions. Imported group fares stay; deactivate or unpublish them in Admin if needed. The tables can stay.

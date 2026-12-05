@@ -19,6 +19,10 @@ import {
 import { groupFareHasBookings, groupSeatStats, validateGroupFareFields } from "../../lib/group-fares.js";
 import { audit } from "../../lib/agent-program.js";
 import { normalizeWaPhone } from "../../lib/whatsapp-cloud.js";
+import {
+  decideFlightCheck, getGroupSheetSettings, groupSheetStatus, listFlightChecks, saveGroupSheetSettings, serviceAccountEmail, syncGroupSheet,
+} from "../../lib/group-sheet.js";
+import { sheetRef } from "../../lib/google-sheets.js";
 
 export const flightSourcesAdminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -249,6 +253,50 @@ flightSourcesAdminRoutes.put("/manual", zValidator("json", z.object({
   return c.json({ ok: true });
 });
 
+// ── Group fares sheet (lib/group-sheet.ts, docs/group-sheet.md) ─────────────────
+
+flightSourcesAdminRoutes.get("/group-sheet", async (c) => {
+  const tenantId = c.get("tenantId");
+  const [settings, checks] = await Promise.all([
+    getGroupSheetSettings(c.env, tenantId),
+    listFlightChecks(c.get("db"), tenantId).catch(() => []),
+  ]);
+  return c.json({ settings, serviceAccountEmail: serviceAccountEmail(c.env), flightApiConfigured: !!c.env.AERODATABOX_API_KEY, checks });
+});
+
+flightSourcesAdminRoutes.put("/group-sheet", zValidator("json", z.object({
+  enabled:      z.boolean(),
+  sheetUrl:     z.string().trim().max(1000),
+  autoPublish:  z.boolean(),
+  flightCheck:  z.boolean(),
+  defaultSeats: z.number().int().min(0).max(999),
+})), async (c) => {
+  fullAdminOnly(c.get("userRole"));
+  const body = c.req.valid("json");
+  if (body.sheetUrl && !sheetRef(body.sheetUrl)) return c.json({ error: "Paste the Google Sheets link of the tab (https://docs.google.com/spreadsheets/d/…/edit?gid=…)." }, 400);
+  const tenantId = c.get("tenantId");
+  const saved = await getGroupSheetSettings(c.env, tenantId);
+  await saveGroupSheetSettings(c.env, tenantId, { ...saved, ...body });
+  await audit(c.get("db"), { tenantId, userId: c.get("userId"), action: "GROUP_SHEET_SETTINGS_SAVED", entity: "GroupSheetSettings", entityId: tenantId,
+    before: { ...saved, lastSync: undefined }, after: body });
+  return c.json({ ok: true });
+});
+
+flightSourcesAdminRoutes.post("/group-sheet/sync", async (c) => {
+  const result = await syncGroupSheet(c.env, c.get("db"), c.get("tenantId"));
+  return c.json(result, result.ok ? 200 : 422);
+});
+
+flightSourcesAdminRoutes.post("/group-sheet/checks/:id", zValidator("json", z.object({ decision: z.enum(["accept", "keep"]) })), async (c) => {
+  try {
+    const r = await decideFlightCheck(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"), c.req.valid("json").decision, c.get("userId") ?? null);
+    if (!r.ok) return c.json({ error: r.error }, r.status as 400);
+    return c.json(r);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
+});
+
 flightSourcesAdminRoutes.post("/manual/sync", async (c) => {
   const result = await syncManualFaresSheet(c.env, c.get("db"), c.get("tenantId"));
   return c.json(result, result.ok ? 200 : 422);
@@ -264,7 +312,7 @@ flightSourcesAdminRoutes.get("/manual/fares", async (c) => {
   if (to) conditions.push(lte(manualFares.travelDate, to));
   if (q("origin")) conditions.push(eq(manualFares.origin, q("origin")!.toUpperCase()));
   if (q("destination")) conditions.push(eq(manualFares.destination, q("destination")!.toUpperCase()));
-  if (q("source") === "ADMIN" || q("source") === "SHEET") conditions.push(eq(manualFares.source, q("source")!));
+  if (q("source") === "ADMIN" || q("source") === "SHEET" || q("source") === "GROUP_SHEET") conditions.push(eq(manualFares.source, q("source")!));
   if (q("group") === "1" || q("group") === "0") conditions.push(eq(manualFares.isGroupFare, q("group") === "1"));
   const rows = await c.get("db").select().from(manualFares).where(and(...conditions))
     .orderBy(asc(manualFares.travelDate), asc(manualFares.origin), asc(manualFares.destination), asc(manualFares.departureTime))
@@ -272,7 +320,8 @@ flightSourcesAdminRoutes.get("/manual/fares", async (c) => {
   // Group fares: seats held by unpaid checkouts, sold and oversold.
   const groupIds = rows.filter((r) => r.isGroupFare).map((r) => r.id);
   const stats = await groupSeatStats(c.get("db"), c.get("tenantId"), groupIds).catch((err) => { console.error("[manual-fares] seat stats", err); return {} as Record<string, never>; });
-  return c.json({ fares: rows.map((r) => (r.isGroupFare ? { ...r, seats: stats[r.id] ?? { held: 0, sold: 0, oversold: 0 } } : r)) });
+  const sheetState = await groupSheetStatus(c.get("db"), c.get("tenantId"), rows.filter((r) => r.source === "GROUP_SHEET").map((r) => r.id)).catch(() => ({} as Record<string, never>));
+  return c.json({ fares: rows.map((r) => (r.isGroupFare ? { ...r, seats: stats[r.id] ?? { held: 0, sold: 0, oversold: 0 }, ...(sheetState[r.id] ? { sheet: sheetState[r.id] } : {}) } : r)) });
 });
 
 // The Admin form sends the same fields as the sheet columns.
@@ -310,6 +359,18 @@ flightSourcesAdminRoutes.put("/manual/fares/:id", zValidator("json", fareBody), 
   const db = c.get("db"), tenantId = c.get("tenantId"), id = c.req.param("id");
   const [before] = await db.select().from(manualFares).where(and(eq(manualFares.id, id), eq(manualFares.tenantId, tenantId))).limit(1);
   if (!before) return c.json({ error: "Fare not found" }, 404);
+  // Group fares from the group fares sheet: the sheet owns price, flight, times, seats, baggage and the deadline;
+  // Admin sets only how the fare is sold on the website.
+  if (before.source === "GROUP_SHEET") {
+    const [row] = await db.update(manualFares).set({
+      isPublished: fare.isPublished, isActive: fare.isActive, title: fare.title, description: fare.description,
+      minPax: fare.minPax, maxPax: fare.maxPax, childFare: fare.childFare, infantFare: fare.infantFare,
+      isRefundable: fare.isRefundable, notes: fare.notes, cabinClass: fare.cabinClass, updatedAt: new Date(),
+    }).where(and(eq(manualFares.id, id), eq(manualFares.tenantId, tenantId))).returning();
+    if (!row) return c.json({ error: "Fare not found" }, 404);
+    await auditFare(c, "MANUAL_FARE_UPDATED", id, before, row);
+    return c.json({ fare: row, note: "Price, flight, times, seats, baggage and the booking deadline come from the group fares sheet." });
+  }
   if (fare.isGroupFare && before.source !== "ADMIN") return c.json({ error: "Fares from the Google Sheet can't be group fares (the sheet sync replaces them every hour). Add the group fare in Admin instead." }, 400);
   if (before.isGroupFare && !fare.isGroupFare && await groupFareHasBookings(db, tenantId, id)) {
     return c.json({ error: "This group fare has bookings, so it stays a group fare. Unpublish or deactivate it instead." }, 409);
