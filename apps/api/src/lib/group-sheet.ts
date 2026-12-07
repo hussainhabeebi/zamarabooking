@@ -44,12 +44,18 @@ export interface GroupSheetSettings {
   // Infant price when the sheet has no "Infant Fare" column / value: free, a fixed amount, or % of the adult fare.
   infantFareMode?: "free" | "fixed" | "percent";
   infantFareValue?: number;
+  // Fixed infant price per airline (INR), e.g. { IX: 7900, SV: 3900 }: used for that airline's INR fares
+  // before the sheet's "Infant Fare" value and the setting above.
+  infantFareByAirline?: Record<string, number>;
   lastSync?: GroupSheetSyncResult;
 }
 export const DEFAULT_GROUP_SHEET: GroupSheetSettings = { enabled: false, sheetUrl: "", autoPublish: false, flightCheck: true, defaultSeats: 0, infantFareMode: "free", infantFareValue: 0 };
 
-/** Infant price for a sheet row: the sheet's own value, else the setting (null = free). */
-export function infantFareFor(price: number, sheetValue: number | null, s: Pick<GroupSheetSettings, "infantFareMode" | "infantFareValue">): number | null {
+/** Infant price for a sheet row: the airline's fixed price, else the sheet's own value, else the setting (null = free). */
+export function infantFareFor(price: number, sheetValue: number | null, s: Pick<GroupSheetSettings, "infantFareMode" | "infantFareValue" | "infantFareByAirline">,
+  row?: { airline: string; currency: string }): number | null {
+  const byAirline = row && row.currency === "INR" ? s.infantFareByAirline?.[row.airline.toUpperCase()] : undefined;
+  if (byAirline !== undefined && Number.isFinite(byAirline) && byAirline >= 0) return Math.round(byAirline);
   if (sheetValue !== null) return sheetValue;
   const v = Number(s.infantFareValue) || 0;
   if (s.infantFareMode === "fixed" && v > 0) return Math.round(v);
@@ -408,7 +414,7 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
       flightNumber: r.flightNumber, departureTime: r.departureTime, arrivalTime: r.arrivalTime, arrivalDayOffset: offset,
       adultFare: String(r.price), currency: r.currency, checkedBaggage: r.checkedBaggage, cabinBaggage: r.cabinBaggage,
       saleEndsAt: r.saleEndsAt, isActive: true, updatedAt: now,
-      infantFare: (() => { const v = infantFareFor(r.price, r.infantFare, settings); return v === null ? null : String(v); })(),
+      infantFare: (() => { const v = infantFareFor(r.price, r.infantFare, settings, r); return v === null ? null : String(v); })(),
       ...(r.childFare !== null ? { childFare: String(r.childFare) } : {}),   // else the child price set in Admin stays
     };
     const sheetSeats = r.seats ?? settings.defaultSeats;

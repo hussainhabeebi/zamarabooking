@@ -73,6 +73,7 @@ Each row is looked up once, then again only when its flight number or times chan
 - **Set in Admin and kept:** Published, title, description, min / max travellers, child fare (unless the sheet has a Child Fare) and refundable.
 - **Infant fare:** from the sheet's Infant Fare column, else the Infant fare setting. It is not edited per fare.
 - Rows deleted from the sheet, departed, or no longer readable are **deactivated**, never deleted. Bookings keep their fare.
+- **Infant fare per airline** (Settings): one line per airline, e.g. `IX 7900`. A fixed ₹ price for that airline's ₹ fares, used before an "Infant Fare" value in the sheet and the general infant setting.
 - **Accept all / Keep mine for all**: when the same flight has exactly the same difference on several dates, one click decides all of them (rows whose route, date or airline changed are skipped).
 - Rows that can't be read are listed under "Rows not on the website / problems", with the reason.
 - Rows without a flight number or times wait for the flight check (up to 40 rows an hour, soonest
