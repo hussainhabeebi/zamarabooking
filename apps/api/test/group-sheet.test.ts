@@ -169,20 +169,20 @@ test("Accept writes the schedule into the sheet in red; Keep mine is not flagged
   const sch = fakeSchedule(SCHEDULE);
   await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: NOW });
   const [check] = (await pg.query<any>(`SELECT id FROM flight_checks WHERE status = 'PENDING'`)).rows;
-  const r = await decideFlightCheck(env, db, T, check.id, "accept", null, { sheets: s.sheets });
+  const r = await decideFlightCheck(env, db, T, check.id, "accept", null, { sheets: s.sheets, now: NOW });
   assert.equal(r.ok, true);
   assert.deepEqual([s.table[2][4], s.table[2][5]], ["09:55", "16:45"]);
   assert.ok(s.red.has("2:4") && s.red.has("2:5"));
   const fare = (await fares()).find((x: any) => x.adult_fare == 40499);
   assert.deepEqual([fare.departure_time, fare.arrival_time], ["09:55", "16:45"]);
-  assert.equal((await decideFlightCheck(env, db, T, check.id, "keep", null, { sheets: s.sheets }) as any).status, 409);   // already decided
+  assert.equal((await decideFlightCheck(env, db, T, check.id, "keep", null, { sheets: s.sheets, now: NOW }) as any).status, 409);   // already decided
 
   // Someone types a new time on row 2: flagged; Keep mine → the next check leaves it alone.
   s.table[1][4] = "10:30";
   await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: new Date(NOW.getTime() + 3_600_000) });
   const [c2] = (await pg.query<any>(`SELECT id, sheet_departure_time FROM flight_checks WHERE status = 'PENDING'`)).rows;
   assert.equal(c2.sheet_departure_time, "10:30");
-  await decideFlightCheck(env, db, T, c2.id, "keep", null, { sheets: s.sheets });
+  await decideFlightCheck(env, db, T, c2.id, "keep", null, { sheets: s.sheets, now: NOW });
   await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: sch.api, now: new Date(NOW.getTime() + 9 * 86_400_000 - 5 * 86_400_000) });
   assert.equal((await pg.query<any>(`SELECT count(*) AS n FROM flight_checks WHERE status = 'PENDING'`)).rows[0].n, 0);
   assert.equal(s.table[1][4], "10:30");
@@ -436,7 +436,7 @@ test("Accept all / Keep mine for all: the same flight with the same difference o
   assert.equal(p.length, 4);   // 3 × IX 381 + the SV row
   const first = p.find((x: any) => x.travel_date === "2026-12-19");
   // Accept all: the two dates with exactly 10:35 → 12:20 are fixed together; 21 Dec (typed 10:30) and the SV row stay.
-  const r: any = await decideFlightCheck(env, db, T, first.id, "accept", null, { sheets: s.sheets }, { sameFlight: true });
+  const r: any = await decideFlightCheck(env, db, T, first.id, "accept", null, { sheets: s.sheets, now: NOW }, { sameFlight: true });
   assert.equal(r.ok, true); assert.equal(r.decided, 2);
   assert.deepEqual([s.table[1][4], s.table[1][5], s.table[2][4], s.table[2][5]], ["10:40", "12:40", "10:40", "12:40"]);
   assert.ok(s.red.has("1:4") && s.red.has("2:5"));
@@ -446,8 +446,31 @@ test("Accept all / Keep mine for all: the same flight with the same difference o
   const ixFares = (await fares()).filter((x: any) => x.flight_number === "IX381");
   assert.deepEqual(ixFares.map((x: any) => x.departure_time).sort(), ["10:30", "10:40", "10:40"]);
   // Keep mine for all on a single remaining check only keeps that one.
-  const k: any = await decideFlightCheck(env, db, T, p.find((x: any) => x.travel_date === "2026-12-21").id, "keep", null, { sheets: s.sheets }, { sameFlight: true });
+  const k: any = await decideFlightCheck(env, db, T, p.find((x: any) => x.travel_date === "2026-12-21").id, "keep", null, { sheets: s.sheets, now: NOW }, { sameFlight: true });
   assert.equal(k.decided, 1);
   assert.equal((await pending()).length, 1);
   assert.equal((await pg.query<any>(`SELECT count(*) AS n FROM audit_logs WHERE action LIKE 'FLIGHT_CHECK_%'`)).rows[0].n, 3);
+});
+
+test("infant fare per airline: fixed ₹ price for that airline's fares, before the sheet value and the general setting", async () => {
+  const { infantFareFor } = await import("../src/lib/group-sheet.js");
+  const set = { infantFareMode: "percent" as const, infantFareValue: 10, infantFareByAirline: { IX: 7900, SV: 3900 } };
+  assert.equal(infantFareFor(40900, null, set, { airline: "SV", currency: "INR" }), 3900);
+  assert.equal(infantFareFor(40900, 3000, set, { airline: "sv", currency: "INR" }), 3900);   // the airline's fixed price wins
+  assert.equal(infantFareFor(40900, null, set, { airline: "OV", currency: "INR" }), 4090);   // not in the list: general setting
+  assert.equal(infantFareFor(900, null, set, { airline: "SV", currency: "SAR" }), 90);       // ₹ amounts only for ₹ fares
+  // Sync: SV and OV rows get their own infant prices.
+  await saveGroupSheetSettings(env, T, { enabled: true, sheetUrl: LINK, autoPublish: false, flightCheck: false, defaultSeats: 9, infantFareMode: "free", infantFareByAirline: { SV: 3900, OV: 5000 } });
+  const s = fakeSheet(sheetRows());
+  await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: NOW });
+  const f = await fares();
+  assert.ok(f.length >= 1);
+  for (const x of f) assert.equal(Number(x.infant_fare), x.airline === "SV" ? 3900 : 5000);
+  // The API checks the codes and saves the table.
+  const app = new Hono().use("*", async (c: any, next) => { c.set("db", db); c.set("tenantId", T); c.set("userId", null); c.set("userRole", "SUPER_ADMIN"); await next(); }).route("/fs", flightSourcesAdminRoutes);
+  const put = (byAirline: unknown) => app.request("/fs/group-sheet", { method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled: true, sheetUrl: LINK, autoPublish: false, flightCheck: true, defaultSeats: 0, infantFareByAirline: byAirline }) }, env);
+  assert.equal((await put({ IX: 7900, "6E": 6300, J9: 7900 })).status, 200);
+  assert.equal((await put({ INDIGO: 6300 })).status, 400);
+  assert.equal((await put({ IX: -1 })).status, 400);
 });

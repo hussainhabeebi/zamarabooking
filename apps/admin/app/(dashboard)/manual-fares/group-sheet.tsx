@@ -7,11 +7,24 @@ import { useCallback, useEffect, useState } from "react";
 import { API, apiHeaders } from "@/lib/api";
 
 type Settings = { enabled: boolean; sheetUrl: string; autoPublish: boolean; flightCheck: boolean; defaultSeats: number;
-  infantFareMode?: "free" | "fixed" | "percent"; infantFareValue?: number;
+  infantFareMode?: "free" | "fixed" | "percent"; infantFareValue?: number; infantFareByAirline?: Record<string, number>;
   lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[]; relinked?: number } };
 type Check = { id: string; sheetRow: number | null; origin: string; destination: string; travelDate: string; airline: string | null;
   sheetFlightNumber: string | null; sheetDepartureTime: string | null; sheetArrivalTime: string | null;
   apiFlightNumber: string | null; apiDepartureTime: string | null; apiArrivalTime: string | null; apiArrivalDayOffset: number | null };
+
+/** "IX 7900" per line (also "IX: 7,900" or "IX ₹7900") → { IX: 7900 }, or what's wrong. */
+function parseInfantTable(text: string): Record<string, number> | string {
+  const out: Record<string, number> = {};
+  for (const [n, raw] of text.split("\n").entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.toUpperCase().match(/^([A-Z0-9]{2})\s*[:=\-]?\s*₹?\s*([\d,]+)$/);
+    if (!m) return `Infant fare per airline, line ${n + 1}: write it like "IX 7900".`;
+    out[m[1]] = Number(m[2].replace(/,/g, ""));
+  }
+  return out;
+}
 
 const card: React.CSSProperties = { background: "#0f172a", border: "1px solid #1e293b", borderRadius: 12, padding: 14, marginBottom: 16, color: "#cbd5e1", fontSize: 13 };
 const btn: React.CSSProperties = { background: "#0D4B96", color: "white", border: "none", borderRadius: 8, padding: "8px 14px", fontWeight: 700, fontSize: 13, cursor: "pointer" };
@@ -28,12 +41,14 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [open, setOpen] = useState(false);
+  const [infantText, setInfantText] = useState("");
 
   const load = useCallback(async () => {
     const r = await fetch(`${API}/api/admin/flight-sources/group-sheet`, { headers: apiHeaders() });
     if (!r.ok) return;
     const d = await r.json();
     setData(d); setForm(d.settings);
+    setInfantText(Object.entries(d.settings.infantFareByAirline ?? {}).map(([k, v]) => `${k} ${v}`).join("\n"));
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -80,7 +95,9 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
       {open && (
         <form style={{ marginTop: 12, display: "grid", gap: 10, borderTop: "1px solid #1e293b", paddingTop: 12 }} onSubmit={async (e) => {
           e.preventDefault();
-          const d = await call("", "PUT", { enabled: form.enabled, sheetUrl: form.sheetUrl, autoPublish: form.autoPublish, flightCheck: form.flightCheck, defaultSeats: Number(form.defaultSeats) || 0,
+          const byAirline = parseInfantTable(infantText);
+          if (typeof byAirline === "string") { setMsg({ ok: false, text: byAirline }); return; }
+          const d = await call("", "PUT", { infantFareByAirline: byAirline, enabled: form.enabled, sheetUrl: form.sheetUrl, autoPublish: form.autoPublish, flightCheck: form.flightCheck, defaultSeats: Number(form.defaultSeats) || 0,
             infantFareMode: form.infantFareMode ?? "free", infantFareValue: Number(form.infantFareValue) || 0 }, "save");
           if (d) { setMsg({ ok: true, text: "Saved." }); await load(); }
         }}>
@@ -104,6 +121,10 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
             )}
             <span style={{ color: "#94a3b8" }}>{form.infantFareMode === "percent" ? "% (rounded)" : form.infantFareMode === "fixed" ? "in the fare's currency" : ""} · applied on the next sync. A “Child Fare” column in the sheet is used too, if added.</span>
           </div>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span>Infant fare per airline (₹, fixed): one airline per line, e.g. <code>IX 7900</code>. Used for that airline&apos;s ₹ fares instead of the setting above or a sheet value; other airlines use the setting above.</span>
+            <textarea style={{ ...input, minHeight: 110, fontFamily: "monospace" }} value={infantText} onChange={(e) => setInfantText(e.target.value)} placeholder={"IX 7900\n6E 6300\nSV 3900"} />
+          </label>
           <div style={{ color: "#94a3b8", lineHeight: 1.6 }}>
             Google service account: {data.serviceAccountEmail
               ? <>share the sheet with <b style={{ color: "#e2e8f0" }}>{data.serviceAccountEmail}</b> as <b>Editor</b>.</>

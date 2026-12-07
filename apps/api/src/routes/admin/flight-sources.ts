@@ -272,6 +272,8 @@ flightSourcesAdminRoutes.put("/group-sheet", zValidator("json", z.object({
   defaultSeats: z.number().int().min(0).max(999),
   infantFareMode:  z.enum(["free", "fixed", "percent"]).optional(),
   infantFareValue: z.number().min(0).max(1_000_000).optional(),
+  infantFareByAirline: z.record(z.string().regex(/^[A-Z0-9]{2}$/, "Airline codes are 2 letters, e.g. IX"), z.number().int().min(0).max(1_000_000))
+    .refine((m) => Object.keys(m).length <= 100, "At most 100 airlines").optional(),
 })), async (c) => {
   fullAdminOnly(c.get("userRole"));
   const body = c.req.valid("json");
