@@ -138,10 +138,13 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
       <div className="zb-bg" aria-hidden="true" />
       <main className="zb-wrap">
         <div className="zb-head">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="ZamraBooking" className="zb-logo" width="64" height="64" />
+          <a href="/" className="zb-home" aria-label="ZamraBooking home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="" className="zb-logo" width="64" height="64" />
+          </a>
           <h1>Your next journey<br /><span>starts here</span></h1>
           <p className="zb-lead">Flights from Kerala to the Gulf and around the world — great fares, real support.</p>
+          <a href="/" className="zb-browse">← Back to flight search</a>
         </div>
         <div className="zb-tiles" role="list" aria-label="What you can do">
           {TILES.map((t) => (
@@ -229,6 +232,8 @@ body:has(.zb-signin) .site-footer.zamra-footer{margin-top:0!important}
 .zb-bg::after{content:"";position:absolute;inset:0;background:url(/hero/airplane-wing-clouds.webp) center/cover no-repeat;opacity:.18;mix-blend-mode:screen}
 .zb-wrap{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:40px 20px 48px;display:grid;grid-template-columns:1.15fr .85fr;grid-template-areas:"head card" "tiles card";column-gap:40px;row-gap:22px;align-content:center;align-items:center;min-height:100dvh;box-sizing:border-box}
 .zb-head{grid-area:head;align-self:end}.zb-tiles{grid-area:tiles;align-self:start}.zb-card{grid-area:card}
+.zb-home{display:inline-block;border-radius:16px}.zb-home:focus-visible,.zb-browse:focus-visible{outline:3px solid #FFD180;outline-offset:3px}
+.zb-browse{display:inline-block;margin-top:12px;color:#fff;font-weight:700;font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .zb-logo{width:64px;height:64px;border-radius:16px;box-shadow:0 10px 24px rgba(0,0,0,.25);background:#fff}
 .zb-head h1{margin:22px 0 10px;font-size:clamp(32px,4.6vw,54px);line-height:1.05;letter-spacing:-.03em;font-weight:800}
 .zb-head h1 span{background:linear-gradient(90deg,#FFD180,#FFB74D,#FF8A65);-webkit-background-clip:text;background-clip:text;color:transparent}

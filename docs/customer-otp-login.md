@@ -19,6 +19,13 @@ The client chose sign-in with **name + mobile number only** (no SMS, no DLT, no 
 The OTP flow below is built and kept for later (e.g. WhatsApp OTP once Meta is set up):
 set `SIGN_IN_METHOD = "otp"`.
 
+## Sign-in only where needed (9 Dec 2026)
+
+The home page is the booking portal again: home, flight search, results, group fares, hotels, visa and the
+other public pages open without sign-in. The sign-in page (mobile number + WhatsApp code) appears only for
+**booking a flight** (`/book`), **Account** (the menu's Account link) and **Wallet**, and keeps the page in `?next=`.
+The list is `SIGN_IN_PREFIXES` in `apps/web/app/lib/login-gate.ts`. The sign-in page links back to the flight search.
+
 ## WhatsApp codes and staying signed in (Dec 2026)
 
 - **Code by WhatsApp:** `POST /api/auth/customer/otp/request` sends the code by SMS when an SMS provider is set up
