@@ -7,7 +7,7 @@ import { CURRENCY_EVENT, readPrefCurrency, savePrefCurrency } from "../lib/curre
 import { AED_PAYMENTS_ENABLED, SHOWN_CURRENCIES, type DisplayCurrency } from "../lib/fx";
 import RecentSearches from "./RecentSearches";
 import { DateCalendar, type CalendarRoute } from "./DateCalendar";
-import { searchDatePassed, searchUrl, type RecentSearch } from "../lib/recent-searches";
+import { searchDatePassed, type RecentSearch } from "../lib/recent-searches";
 
 const AIRPORTS = [
   { code: "BOM", city: "Mumbai",        country: "IN" },
@@ -268,6 +268,7 @@ export default function SearchWidget() {
   // Plain-language search fills the regular form; its result-page preferences
   // (sort / refundable / baggage) ride along with the next search.
   const formRef = useRef<HTMLFormElement>(null);
+  const [prefilled, setPrefilled] = useState(false); // brief highlight after "Search again" fills the form
   const [aiPrefs, setAiPrefs] = useState<Record<string, string>>({});
   function applyAi(f: AiTripFields) {
     const toAirport = (p: { code: string; city: string } | null): Airport | null =>
@@ -352,8 +353,9 @@ export default function SearchWidget() {
     window.requestAnimationFrame(() => router.push(url));
   }
 
-  // Recent searches → "Search again": fill the form with that search and run it again (a new live
-  // search, exactly as if the form had been submitted). A date in the past only fills the form.
+  // Recent searches → "Search again": fill the search form with that search so the customer can
+  // check or change it (dates, travellers…) and then press "Search flights". It never jumps straight
+  // to results. A date in the past is left empty and its calendar opens.
   function searchAgain(s: RecentSearch) {
     const airport = (code: string): Airport => AIRPORTS.find((a) => a.code === code) ?? ({ code, city: code, country: "" } as Airport);
     const passed = searchDatePassed(s);
@@ -369,15 +371,10 @@ export default function SearchWidget() {
     setSpecialFare(s.fareType === "STUDENT" ? "Student" : s.fareType === "SENIOR_CITIZEN" ? "Senior Citizen" : "Regular");
     setDirectOnly(false);
     setAiPrefs({});
-    if (passed) {
-      formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      window.setTimeout(() => document.getElementById("sw-depart")?.focus(), 300);
-      return;
-    }
-    const url = searchUrl(s, currency);
-    setSearching(true);
-    router.prefetch(url);
-    window.requestAnimationFrame(() => router.push(url));
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (passed) { window.setTimeout(() => openDatePicker("sw-depart"), 350); return; }
+    setPrefilled(true);
+    window.setTimeout(() => setPrefilled(false), 2400);
   }
 
   const today = new Date().toISOString().split("T")[0];
@@ -432,7 +429,7 @@ export default function SearchWidget() {
         </div>
       </div>
 
-      <form ref={formRef} onSubmit={handleSearch} aria-busy={searching} className={`bf-form${tripType === "Multi-city" ? " bf-multi" : ""}`}>
+      <form ref={formRef} onSubmit={handleSearch} aria-busy={searching} className={`bf-form${tripType === "Multi-city" ? " bf-multi" : ""}${prefilled ? " bf-prefilled" : ""}`}>
         {/* Row 1 (as on Akbar's portal): From ⇄ To · Depart · Return */}
         <div className="bf-row1">
           {tripType === "Multi-city" && <div className="bf-leg-label">Flight 1</div>}

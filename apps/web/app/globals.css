@@ -2935,3 +2935,8 @@ body .site-nav :is(a, summary):focus-visible { outline: 2px solid #1C63B9; outli
 .bf-cal-nav:hover:not(:disabled) { background: #EEF4FB; }
 @media (max-width: 720px) { .bf-cal-pages { grid-template-columns: minmax(0, 1fr); } .bf-cal-pages > .bf-cal-month + .bf-cal-month { display: none; } }
 @media (prefers-reduced-motion: reduce) { .bf-cal-panel, .bf-cal-backdrop { transition: none !important; } }
+
+/* Recent searches → "Search again" fills the form: a short glow on the form and the Search button. */
+@keyframes bf-prefilled-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(13, 71, 161, 0); } 30% { box-shadow: 0 0 0 4px rgba(13, 71, 161, 0.28); } }
+.search-widget .bf-form.bf-prefilled .bf-search { animation: bf-prefilled-glow 1.2s ease-in-out 2; }
+@media (prefers-reduced-motion: reduce) { .search-widget .bf-form.bf-prefilled .bf-search { animation: none; outline: 3px solid rgba(13, 71, 161, 0.35); } }
