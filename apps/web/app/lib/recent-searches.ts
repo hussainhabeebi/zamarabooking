@@ -2,7 +2,8 @@
 //   Signed in: kept with the account (/api/profile/recent-searches). A guest's searches made in this
 //              browser are moved to the account the first time the customer is signed in.
 //   Guest:     kept in this browser (localStorage).
-// A search is recorded when its results page opens; "Search again" runs a new live search.
+// A search is recorded when its results page opens; "Search again" fills the search form so the
+// customer can change it (e.g. the dates) and then press "Search flights".
 
 import { API, readCustomerToken } from "./customer-api";
 import { readPrefCurrency } from "./currency-pref";
