@@ -9,6 +9,7 @@ import SearchResultControls, { ChangeDatesAction } from "./SearchResultControls"
 import { FareTools } from "./FareTools";
 import { TrackEvent } from "../components/TrackEvent";
 import FareOptionsList from "./FareOptionsList";
+import ModifySearch from "./ModifySearch";
 import { LiveBaggageTag, LiveBaggageText } from "./LiveBaggage";
 import GroupFareResultCard from "./GroupFareResultCard";
 import { fetchGroupFares, sameFlight, type SearchGroupFare } from "./group-fare-results";
@@ -202,9 +203,11 @@ export default async function SearchResultsPage({ searchParams }: SearchPageProp
   const infants  = parseInt(params.infants  ?? "0") || 0;
   const tripContext = [displaySearchDate(params.departureDate), `${adults} adult${adults > 1 ? "s" : ""}`, (params.cabinClass ?? "ECONOMY").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()), requestedCurrency].filter(Boolean);
 
+  const searchQuery = new URLSearchParams(Object.entries(params).filter(([, v]) => typeof v === "string") as [string, string][]).toString();
+
   return (
     <main className="page-container flight-results-page">
-      <RecordRecentSearch query={new URLSearchParams(Object.entries(params).filter(([, v]) => typeof v === "string") as [string, string][]).toString()} />
+      <RecordRecentSearch query={searchQuery} />
       {/* Route-neutral travel banner; all journey details come from search state. */}
       <div className="search-page-header">
         <div className="search-page-summary">
@@ -214,7 +217,7 @@ export default async function SearchResultsPage({ searchParams }: SearchPageProp
           <p className="results-meta">
             {tripContext.join(" · ")}
           </p>
-          <a href="/" className="search-page-modify-link"><span aria-hidden="true">✎</span> Modify search</a>
+          <ModifySearch query={searchQuery} className="search-page-modify-link" />
         </div>
       </div>
 
@@ -306,7 +309,7 @@ export default async function SearchResultsPage({ searchParams }: SearchPageProp
               <div className="no-results-actions">
                 <a href="/" className="fare-card-book-btn no-results-action">Search again</a>
                 <ChangeDatesAction />
-                <a href="/#flight-search" className="no-results-secondary">Modify search</a>
+                <ModifySearch query={searchQuery} className="no-results-secondary" icon={false} />
               </div>
               {(result.apiError || failingSuppliers.length > 0) && result.searchId && (
                 <p className="no-results-reference">Reference: {result.searchId.slice(0, 8)}</p>
