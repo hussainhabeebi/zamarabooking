@@ -452,11 +452,11 @@ test("Accept all / Keep mine for all: the same flight with the same difference o
   assert.equal((await pg.query<any>(`SELECT count(*) AS n FROM audit_logs WHERE action LIKE 'FLIGHT_CHECK_%'`)).rows[0].n, 3);
 });
 
-test("infant fare per airline: fixed ₹ price for that airline's fares, before the sheet value and the general setting", async () => {
+test("infant fare per airline: the sheet row's value first, then the airline's fixed ₹ price, then the general setting", async () => {
   const { infantFareFor } = await import("../src/lib/group-sheet.js");
   const set = { infantFareMode: "percent" as const, infantFareValue: 10, infantFareByAirline: { IX: 7900, SV: 3900 } };
   assert.equal(infantFareFor(40900, null, set, { airline: "SV", currency: "INR" }), 3900);
-  assert.equal(infantFareFor(40900, 3000, set, { airline: "sv", currency: "INR" }), 3900);   // the airline's fixed price wins
+  assert.equal(infantFareFor(40900, 3000, set, { airline: "sv", currency: "INR" }), 3000);   // a value typed in the sheet row wins
   assert.equal(infantFareFor(40900, null, set, { airline: "OV", currency: "INR" }), 4090);   // not in the list: general setting
   assert.equal(infantFareFor(900, null, set, { airline: "SV", currency: "SAR" }), 90);       // ₹ amounts only for ₹ fares
   // Sync: SV and OV rows get their own infant prices.
@@ -473,4 +473,31 @@ test("infant fare per airline: fixed ₹ price for that airline's fares, before 
   assert.equal((await put({ IX: 7900, "6E": 6300, J9: 7900 })).status, 200);
   assert.equal((await put({ INDIGO: 6300 })).status, 400);
   assert.equal((await put({ IX: -1 })).status, 400);
+});
+
+test("Publish column: Yes / No in the sheet publishes or unpublishes on each sync; empty leaves Admin's choice", async () => {
+  const rows = sheetRows().map((r, i) => [...r, i === 0 ? "Publish" : ""]);
+  rows[1][11] = "Yes";   // SV 713 row
+  rows[3][11] = "no";    // Salam Air row
+  rows[3][2] = "OV 123";  // no schedule API here: rows need a flight number to import
+  const s = fakeSheet(rows);
+  let r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: NOW });
+  assert.equal(r.ok, true, r.errors.join("; "));
+  let f = await fares();
+  const by = (fn: string) => f.find((x: any) => x.flight_number === fn);
+  assert.equal(by("SV713").is_published, 1);
+  assert.equal(by("OV123").is_published, 0);
+  assert.equal(r.published, 1);
+  // Admin publishes the Salam Air fare; the sheet still says No → unpublished again. Row 3 (empty) keeps Admin's choice.
+  await pg.query(`UPDATE manual_fares SET is_published = 1 WHERE flight_number IN ('OV123')`);
+  s.table[1][11] = "N";
+  r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: new Date(NOW.getTime() + 3_600_000) });
+  f = await fares();
+  assert.deepEqual([by("SV713").is_published, by("OV123").is_published], [0, 0]);
+  assert.equal(r.unpublished, 2);
+  assert.ok((await pg.query<any>(`SELECT count(*) AS n FROM audit_logs WHERE action = 'GROUP_FARES_PUBLISHED_BY_SHEET'`)).rows[0].n >= 2);
+  // Not Yes / No: the row is reported, nothing guessed.
+  s.table[1][11] = "maybe";
+  r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: new Date(NOW.getTime() + 7_200_000) });
+  assert.ok(r.errors.some((e) => /Row 2: publish "maybe" must be Yes or No/.test(e)));
 });

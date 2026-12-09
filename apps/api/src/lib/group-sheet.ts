@@ -34,6 +34,7 @@ export interface GroupSheetSyncResult {
   at: string; ok: boolean; rows: number; imported: number; deactivated: number;
   filled: number; mismatches: number; notFound: number; skipped: number; errors: string[];
   relinked: number;   // rows whose Zamra ID belonged to another route / date / airline
+  published?: number; unpublished?: number;   // changed by the sheet's "Publish" column
 }
 export interface GroupSheetSettings {
   enabled: boolean;       // read the sheet every hour
@@ -45,18 +46,18 @@ export interface GroupSheetSettings {
   infantFareMode?: "free" | "fixed" | "percent";
   infantFareValue?: number;
   // Fixed infant price per airline (INR), e.g. { IX: 7900, SV: 3900 }: used for that airline's INR fares
-  // before the sheet's "Infant Fare" value and the setting above.
+  // when the row has no "Infant Fare" value, before the setting above.
   infantFareByAirline?: Record<string, number>;
   lastSync?: GroupSheetSyncResult;
 }
 export const DEFAULT_GROUP_SHEET: GroupSheetSettings = { enabled: false, sheetUrl: "", autoPublish: false, flightCheck: true, defaultSeats: 0, infantFareMode: "free", infantFareValue: 0 };
 
-/** Infant price for a sheet row: the airline's fixed price, else the sheet's own value, else the setting (null = free). */
+/** Infant price for a sheet row: the sheet's own value, else the airline's fixed price, else the setting (null = free). */
 export function infantFareFor(price: number, sheetValue: number | null, s: Pick<GroupSheetSettings, "infantFareMode" | "infantFareValue" | "infantFareByAirline">,
   row?: { airline: string; currency: string }): number | null {
+  if (sheetValue !== null) return sheetValue;
   const byAirline = row && row.currency === "INR" ? s.infantFareByAirline?.[row.airline.toUpperCase()] : undefined;
   if (byAirline !== undefined && Number.isFinite(byAirline) && byAirline >= 0) return Math.round(byAirline);
-  if (sheetValue !== null) return sheetValue;
   const v = Number(s.infantFareValue) || 0;
   if (s.infantFareMode === "fixed" && v > 0) return Math.round(v);
   if (s.infantFareMode === "percent" && v > 0) return Math.round((price * Math.min(v, 100)) / 100);
@@ -86,7 +87,7 @@ export const saveGroupSheetSettings = (env: Pick<Env, "TENANT_CACHE_KV">, tenant
 // ── Reading the sheet ────────────────────────────────────────────────────────
 
 const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, "");
-type Col = "sector" | "airline" | "flightNumber" | "date" | "departure" | "arrival" | "price" | "childFare" | "infantFare" | "currency" | "seats" | "deadline" | "baggage" | "zamraId";
+type Col = "sector" | "airline" | "flightNumber" | "date" | "departure" | "arrival" | "price" | "childFare" | "infantFare" | "currency" | "seats" | "deadline" | "baggage" | "publish" | "zamraId";
 const COLUMN_RULES: Record<Col, (h: string) => boolean> = {
   sector:       (h) => h.startsWith("sector") || h === "route",
   airline:      (h) => h === "airline" || h === "airlinename" || h === "carrier",
@@ -101,6 +102,7 @@ const COLUMN_RULES: Record<Col, (h: string) => boolean> = {
   seats:        (h) => h.includes("seat"),
   deadline:     (h) => h.includes("deadline"),
   baggage:      (h) => h.startsWith("baggage"),
+  publish:      (h) => h === "publish" || h === "published" || h === "onwebsite" || h === "showonwebsite",
   zamraId:      (h) => h === "zamraid",
 };
 const REQUIRED: Col[] = ["sector", "airline", "flightNumber", "date", "departure", "arrival", "price"];
@@ -142,6 +144,7 @@ export interface SheetRow {
   price: number; currency: string;
   childFare: number | null; infantFare: number | null;   // from optional "Child Fare" / "Infant Fare" columns
   seats: number | null;
+  publish: boolean | null;  // optional "Publish" column: Yes / No; empty = Admin decides
   saleEndsAt: Date | null;
   checkedBaggage: string | null; cabinBaggage: string | null;
 }
@@ -176,6 +179,12 @@ export function readRow(cells: string[], cols: Partial<Record<Col, number>>, row
   const departureTime = depText ? parseTime(depText) : "";
   const arrivalTime = arrText ? parseTime(arrText) : "";
   if (departureTime === null || arrivalTime === null) return "departure / arrival time must look like 09:55";
+  const publishText = get("publish").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const publish = !publishText ? null
+    : ["yes", "y", "true", "1", "publish", "published", "on", "show"].includes(publishText) ? true
+    : ["no", "n", "false", "0", "unpublish", "notpublished", "unpublished", "off", "hide", "hidden"].includes(publishText) ? false
+    : undefined;
+  if (publish === undefined) return `publish "${get("publish")}" must be Yes or No (or empty)`;
   const seatsText = get("seats");
   const seats = seatsText ? Number(seatsText) : null;
   if (seats !== null && (!Number.isInteger(seats) || seats < 0 || seats > 999)) return `available seats "${seatsText}" must be a whole number`;
@@ -194,7 +203,7 @@ export function readRow(cells: string[], cols: Partial<Record<Col, number>>, row
     row, key, origin: sector[1], destination: sector[2], date,
     airline: code.toUpperCase(), airlineName,
     flightNumber: cleanFlightNumber(get("flightNumber")),
-    departureTime, arrivalTime, price, currency, childFare, infantFare, seats, saleEndsAt,
+    departureTime, arrivalTime, price, currency, childFare, infantFare, seats, publish, saleEndsAt,
     checkedBaggage: checked ? checked.replace(/\s+/g, " ") : bag || null,
     cabinBaggage: cabin ? cabin.replace(/\s+/g, " ") : null,
   };
@@ -230,7 +239,7 @@ export const serviceAccountEmail = (env: Env) => parseServiceAccount(env.GOOGLE_
 export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: SyncDeps = {}): Promise<GroupSheetSyncResult> {
   const settings = await getGroupSheetSettings(env, tenantId);
   const now = deps.now ?? new Date();
-  const result: GroupSheetSyncResult = { at: now.toISOString(), ok: false, rows: 0, imported: 0, deactivated: 0, filled: 0, mismatches: 0, notFound: 0, skipped: 0, errors: [], relinked: 0 };
+  const result: GroupSheetSyncResult = { at: now.toISOString(), ok: false, rows: 0, imported: 0, deactivated: 0, filled: 0, mismatches: 0, notFound: 0, skipped: 0, errors: [], relinked: 0, published: 0, unpublished: 0 };
   const finish = async () => {
     await saveGroupSheetSettings(env, tenantId, { ...settings, lastSync: result });
     return result;
@@ -390,6 +399,7 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
   // 4. Import as group fares.
   const fresh = new Map((await db.select().from(groupSheetRows).where(eq(groupSheetRows.tenantId, tenantId))).map((g) => [g.rowKey, g]));
   const liveFareIds: string[] = [];
+  const publishedChanges: { id: string; publish: boolean }[] = [];
   const incomplete = { waiting: 0, notFound: 0, tooFar: 0, noCheck: 0 };
   const incompleteRows: string[] = [];
   for (const r of rows) {
@@ -419,24 +429,27 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
     };
     const sheetSeats = r.seats ?? settings.defaultSeats;
     const [existing] = g?.manualFareId
-      ? await db.select({ id: manualFares.id }).from(manualFares).where(and(eq(manualFares.id, g.manualFareId), eq(manualFares.tenantId, tenantId))).limit(1)
+      ? await db.select({ id: manualFares.id, isPublished: manualFares.isPublished }).from(manualFares).where(and(eq(manualFares.id, g.manualFareId), eq(manualFares.tenantId, tenantId))).limit(1)
       : [];
     let fareId: string;
     if (existing) {
       fareId = existing.id;
+      const publishChange = r.publish !== null && r.publish !== existing.isPublished ? { isPublished: r.publish } : {};
+      if ("isPublished" in publishChange) { if (r.publish) result.published!++; else result.unpublished!++; publishedChanges.push({ id: fareId, publish: !!r.publish }); }
       const seatsChanged = g!.sheetSeats !== sheetSeats;
       const [{ held }] = seatsChanged
         ? await db.all<{ held: number }>(sql`SELECT COALESCE(SUM(seats), 0) AS held FROM manual_fare_seat_holds WHERE manual_fare_id = ${fareId} AND status = 'HELD'`)
         : [{ held: 0 }];
-      await db.update(manualFares).set({ ...fields, ...(seatsChanged ? { seatsAvailable: Math.max(sheetSeats - Number(held), 0), seatsTotal: sheetSeats } : {}) })
+      await db.update(manualFares).set({ ...fields, ...publishChange, ...(seatsChanged ? { seatsAvailable: Math.max(sheetSeats - Number(held), 0), seatsTotal: sheetSeats } : {}) })
         .where(eq(manualFares.id, fareId));
     } else {
       const [ins] = await db.insert(manualFares).values({
-        ...fields, tenantId, source: "GROUP_SHEET", isGroupFare: true, isPublished: settings.autoPublish,
+        ...fields, tenantId, source: "GROUP_SHEET", isGroupFare: true, isPublished: r.publish ?? settings.autoPublish,
         seatsAvailable: sheetSeats, seatsTotal: sheetSeats, minPax: 1, cabinClass: "ECONOMY",
         title: `${airlineDisplayName(r.airline, r.airlineName) ?? r.airline} group fare ${r.origin} → ${r.destination}`.slice(0, 120),
       }).returning({ id: manualFares.id });
       fareId = ins.id;
+      if (r.publish) { result.published!++; publishedChanges.push({ id: fareId, publish: true }); }
     }
     await saveRowState(db, tenantId, r.key, g, { manualFareId: fareId, sheetSeats });
     liveFareIds.push(fareId);
@@ -454,6 +467,9 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
     result.errors.push(`${incompleteCount} upcoming rows are not on the website yet because the flight number or times are missing: ${parts.join(", ")}.`);
     result.errors.push(...incompleteRows.slice(0, Math.max(0, 20 - result.errors.length)));
   }
+
+  if (publishedChanges.length) await audit(db, { tenantId, userId: null, action: "GROUP_FARES_PUBLISHED_BY_SHEET", entity: "ManualFare", entityId: tenantId,
+    before: null, after: { published: publishedChanges.filter((x) => x.publish).map((x) => x.id), unpublished: publishedChanges.filter((x) => !x.publish).map((x) => x.id) } }).catch(() => {});
 
   // Rows gone from the sheet (or now unusable / departed): off the website, kept for bookings.
   const gone = await db.update(manualFares).set({ isActive: false, updatedAt: now })
