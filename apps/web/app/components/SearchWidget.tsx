@@ -7,7 +7,7 @@ import { CURRENCY_EVENT, readPrefCurrency, savePrefCurrency } from "../lib/curre
 import { AED_PAYMENTS_ENABLED, SHOWN_CURRENCIES, type DisplayCurrency } from "../lib/fx";
 import RecentSearches from "./RecentSearches";
 import { DateCalendar, type CalendarRoute } from "./DateCalendar";
-import { searchDatePassed, type RecentSearch } from "../lib/recent-searches";
+import { searchDatePassed, searchFromParams, type RecentSearch } from "../lib/recent-searches";
 
 const AIRPORTS = [
   { code: "BOM", city: "Mumbai",        country: "IN" },
@@ -233,7 +233,9 @@ function DateField({ id, label, value, min, onChange, empty, onOpen, rangeStart,
   );
 }
 
-export default function SearchWidget() {
+// `initialQuery`: a results-page query string to start from ("Modify search" on the results page).
+// `inModal`: shown in the "Modify search" pop-up — no AI search box and no recent searches.
+export default function SearchWidget({ initialQuery, inModal }: { initialQuery?: string; inModal?: boolean } = {}) {
   const router = useRouter();
   const [tripType,   setTripType]   = useState<TripType>("One Way");
   const [origin,     setOrigin]     = useState<Airport | null>(null);
@@ -308,6 +310,19 @@ export default function SearchWidget() {
     return () => window.removeEventListener(CURRENCY_EVENT, onChange);
   }, []);
 
+  // "Modify search": start from the search on the results page (runs after the currency restore above).
+  useEffect(() => {
+    if (!initialQuery) return;
+    const q = new URLSearchParams(initialQuery);
+    const s = searchFromParams(q);
+    if (!s) return;
+    fillFrom(s);
+    setDirectOnly(q.get("stops") === "0");
+    const cur = (q.get("currency") ?? "").toUpperCase();
+    if (CURRENCIES.some((c) => c.code === cur)) setCurrencyState(cur as CurrencyCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
+
   function setCurrency(code: CurrencyCode) {
     setCurrencyState(code);
     savePrefCurrency(code);
@@ -356,7 +371,7 @@ export default function SearchWidget() {
   // Recent searches → "Search again": fill the search form with that search so the customer can
   // check or change it (dates, travellers…) and then press "Search flights". It never jumps straight
   // to results. A date in the past is left empty and its calendar opens.
-  function searchAgain(s: RecentSearch) {
+  function fillFrom(s: RecentSearch): boolean {
     const airport = (code: string): Airport => AIRPORTS.find((a) => a.code === code) ?? ({ code, city: code, country: "" } as Airport);
     const passed = searchDatePassed(s);
     const legs = s.tripType === "MULTICITY" && s.legs?.length ? s.legs : null;
@@ -371,6 +386,11 @@ export default function SearchWidget() {
     setSpecialFare(s.fareType === "STUDENT" ? "Student" : s.fareType === "SENIOR_CITIZEN" ? "Senior Citizen" : "Regular");
     setDirectOnly(false);
     setAiPrefs({});
+    return passed;
+  }
+
+  function searchAgain(s: RecentSearch) {
+    const passed = fillFrom(s);
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     if (passed) { window.setTimeout(() => openDatePicker("sw-depart"), 350); return; }
     setPrefilled(true);
@@ -381,7 +401,7 @@ export default function SearchWidget() {
 
   return (
     <div className="search-widget">
-      <AiTripSearch onApply={applyAi} onSearchNow={() => formRef.current?.requestSubmit()} />
+      {!inModal && <AiTripSearch onApply={applyAi} onSearchNow={() => formRef.current?.requestSubmit()} />}
       {/* Top bar: trip type + direct flights + currency */}
       <div className="trip-tabs">
         {(["One Way", "Round Trip", "Multi-city"] as TripType[]).map((t) => (
@@ -562,7 +582,7 @@ export default function SearchWidget() {
         </div>
       )}
 
-      <RecentSearches onSearchAgain={searchAgain} busy={searching} />
+      {!inModal && <RecentSearches onSearchAgain={searchAgain} busy={searching} />}
 
       <div className="search-shortcuts" aria-label="Quick travel benefits">
         <span>✓ Compare flights</span><span>✓ Baggage details</span><span>✓ Secure checkout</span>

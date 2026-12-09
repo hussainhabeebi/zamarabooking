@@ -8,6 +8,7 @@
 // Special Return: when the chosen onward fare is SPECIAL_RETURN, the return leg
 // only offers SPECIAL_RETURN fares whose msri contains the onward sri.
 
+import ModifySearch from "../ModifySearch";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import SearchResultControls from "../SearchResultControls";
@@ -223,7 +224,7 @@ function Journey() {
         {legs.map((l) => day(l.departureDate)).join(" · ")} · {adults} adult{adults > 1 ? "s" : ""}{children ? `, ${children} child` : ""}{infants ? `, ${infants} infant` : ""}
         {fareType ? ` · ${FARE_LABEL[fareType] ?? fareType}` : ""}
       </p>
-      <a href="/" style={{ fontSize: 13, color: "#0D4B96", fontWeight: 600, textDecoration: "none" }}>‹ New search</a>
+      <ModifySearch query={q.toString()} className="journey-modify-search" />
 
       {error && <div style={errBox}>{error}</div>}
       {!fares && !error && <p style={{ padding: "40px 0", textAlign: "center", color: "#667085" }}>Searching live fares for every leg…</p>}
