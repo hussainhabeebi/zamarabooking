@@ -3,18 +3,17 @@
 // current search, so the customer can change anything (route, dates, travellers, cabin…) and search
 // again without going back to the home page. It closes by itself once the new results page opens.
 import { useEffect, useRef, useState } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import SearchWidget from "../components/SearchWidget";
 
 export default function ModifySearch({ query, className, label = "Modify search", icon = true }: {
   query: string; className?: string; label?: string; icon?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const pathname = usePathname();
   const params = useSearchParams();
   const opener = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
-  const where = `${pathname}?${params.toString()}`;
+  const where = params.toString(); // a new search always changes the query
   const openedAt = useRef(where);
 
   // A new search has opened its results: close the pop-up.
