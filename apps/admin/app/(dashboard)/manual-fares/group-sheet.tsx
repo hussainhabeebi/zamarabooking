@@ -8,7 +8,7 @@ import { API, apiHeaders } from "@/lib/api";
 
 type Settings = { enabled: boolean; sheetUrl: string; autoPublish: boolean; flightCheck: boolean; defaultSeats: number;
   infantFareMode?: "free" | "fixed" | "percent"; infantFareValue?: number; infantFareByAirline?: Record<string, number>;
-  lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[]; relinked?: number } };
+  lastSync?: { at: string; ok: boolean; rows: number; imported: number; deactivated: number; filled: number; mismatches: number; notFound: number; skipped: number; errors: string[]; relinked?: number; published?: number; unpublished?: number } };
 type Check = { id: string; sheetRow: number | null; origin: string; destination: string; travelDate: string; airline: string | null;
   sheetFlightNumber: string | null; sheetDepartureTime: string | null; sheetArrivalTime: string | null;
   apiFlightNumber: string | null; apiDepartureTime: string | null; apiArrivalTime: string | null; apiArrivalDayOffset: number | null };
@@ -77,7 +77,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
           {data.checks.length > 0 && <span style={{ marginLeft: 10, background: "#7c2d12", color: "#fed7aa", borderRadius: 999, padding: "2px 9px", fontSize: 12, fontWeight: 700 }}>{data.checks.length} flight check{data.checks.length > 1 ? "s" : ""} to review</span>}
           <div style={{ color: "#94a3b8", marginTop: 4 }}>
             {last ? <>Last sync {new Date(last.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: {last.ok
-              ? `${last.imported} group fares, ${last.filled} values filled in red, ${last.mismatches} to check, ${last.skipped} rows not on the website${last.deactivated ? `, ${last.deactivated} removed` : ""}${last.relinked ? `, ${last.relinked} Zamra IDs re-matched to their rows` : ""}`
+              ? `${last.imported} group fares, ${last.filled} values filled in red, ${last.mismatches} to check, ${last.skipped} rows not on the website${last.deactivated ? `, ${last.deactivated} removed` : ""}${last.relinked ? `, ${last.relinked} Zamra IDs re-matched to their rows` : ""}${last.published ? `, ${last.published} published by the sheet` : ""}${last.unpublished ? `, ${last.unpublished} unpublished by the sheet` : ""}`
               : <span style={{ color: "#fca5a5" }}>{last.errors[0]}</span>}</> : "Not synced yet."}
           </div>
         </div>
@@ -130,7 +130,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
               ? <>share the sheet with <b style={{ color: "#e2e8f0" }}>{data.serviceAccountEmail}</b> as <b>Editor</b>.</>
               : <span style={{ color: "#fca5a5" }}>not set up (GOOGLE_SERVICE_ACCOUNT_JSON in Cloudflare).</span>}
             <br />Airline schedule API: {data.flightApiConfigured ? <span style={{ color: "#86efac" }}>connected</span> : <span style={{ color: "#fca5a5" }}>not set up (AERODATABOX_API_KEY in Cloudflare)</span>}.
-            <br />Zamra adds a “Zamra ID” column at the end of the sheet: don&apos;t edit or delete it. Values Zamra fills are in <span style={{ color: "#f87171" }}>red</span>; typed values are never changed without your Accept.
+            <br />Zamra adds a “Zamra ID” column at the end of the sheet: don&apos;t edit or delete it. A “Publish” column (Yes / No) decides what is on the website on each sync and overrules Publish selected here; rows with it empty are published from Admin. An “Infant Fare” value in a row is used before the airline&apos;s fixed infant price. Values Zamra fills are in <span style={{ color: "#f87171" }}>red</span>; typed values are never changed without your Accept.
             Price, flight, times, seats, baggage and the booking deadline come from the sheet; Published, title, description and traveller limits are set here.
           </div>
           <div><button style={btn} disabled={!!busy}>{busy === "save" ? "Saving…" : "Save"}</button></div>
