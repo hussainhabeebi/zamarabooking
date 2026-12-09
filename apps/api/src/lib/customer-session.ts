@@ -52,3 +52,6 @@ export async function endCustomerSession(kv: Env["SESSIONS_KV"], userId: string,
   const ttl = Math.max(60, Math.ceil((Math.max(...left.map((s) => s.exp)) - now) / 1000));
   await kv.put(key, JSON.stringify({ ...prev, sessionId: left.at(-1)!.id, sessions: left }), { expirationTtl: ttl });
 }
+
+/** Website customer sessions (code, Google, email, sign-up, password reset) last a year on a device. */
+export const CUSTOMER_SESSION_DAYS = 365;

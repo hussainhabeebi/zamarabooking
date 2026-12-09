@@ -12,7 +12,7 @@ import type { Env, Variables } from "../types.js";
 import { socialAuthRoutes } from "./social-auth.js";
 import { checkOtp, normalizePhone, phoneVariants, requestOtp, smsOtpSender } from "../lib/customer-otp.js";
 import { whatsappOtpSender } from "../lib/otp-whatsapp.js";
-import { endCustomerSession, saveCustomerSession } from "../lib/customer-session.js";
+import { CUSTOMER_SESSION_DAYS, endCustomerSession, saveCustomerSession } from "../lib/customer-session.js";
 import { recordEntry } from "../lib/site-entries.js";
 import { recordSignIn, type SignInMethod, type SignInRequest } from "../lib/sign-ins.js";
 
@@ -157,7 +157,7 @@ authRoutes.post("/customer/reset/:token", zValidator("json", z.object({ password
 
 // Website customer sessions last a year: once signed in, a device stays signed in (lib/customer-session.ts:
 // up to 5 devices at once; "Sign out" or a password reset ends them).
-export const CUSTOMER_SESSION_DAYS = 365;
+export { CUSTOMER_SESSION_DAYS };
 async function issueCustomerToken(env: Env, db: Variables["db"], userId: string, tenantId: string, days = CUSTOMER_SESSION_DAYS, replaceOthers = false,
   signIn?: { method: SignInMethod; req?: SignInRequest }) {
   const sessionId = crypto.randomUUID();
