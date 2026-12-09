@@ -20,7 +20,9 @@ const LABELS: Record<string, string> = {
 
 export function fareLabel(id?: string) {
   if (!id) return "Standard";
-  return LABELS[id] ?? id.toLowerCase().split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  if (LABELS[id]) return LABELS[id];
+  const name = id.replace(/^AKB[-_]/i, "");   // Akbar's own fares ("AKB-SPCL"): the supplier name is not shown
+  return LABELS[name.toUpperCase()] ?? name.toLowerCase().split(/[_-]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
 export const optionPrice = (f: FareOptionLike) => Number(f.displayPrice ?? f.totalFare ?? 0);
