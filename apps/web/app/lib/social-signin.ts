@@ -1,5 +1,5 @@
-// Google / Apple sign-in helpers shared by the checkout buttons (book/SocialSignIn.tsx), the sign-in page and
-// Google One Tap (components/GoogleOneTap.tsx). The API checks the provider's token (routes/social-auth.ts) and
+// Google / Apple sign-in helpers shared by the checkout buttons (book/SocialSignIn.tsx) and the sign-in page's
+// Google button + One Tap (login/GoogleButton.tsx). The API checks the provider's token (routes/social-auth.ts) and
 // returns a customer session that lasts a year, like the WhatsApp-code sign-in.
 import { SESSION_COOKIE } from "./login-gate";
 

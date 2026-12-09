@@ -139,13 +139,10 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
       <div className="zb-bg" aria-hidden="true" />
       <main className="zb-wrap">
         <div className="zb-head">
-          <a href="/" className="zb-home" aria-label="ZamraBooking home">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="" className="zb-logo" width="64" height="64" />
-          </a>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="ZamraBooking" className="zb-logo" width="64" height="64" />
           <h1>Your next journey<br /><span>starts here</span></h1>
           <p className="zb-lead">Flights from Kerala to the Gulf and around the world — great fares, real support.</p>
-          <a href="/" className="zb-browse">← Back to flight search</a>
         </div>
         <div className="zb-tiles" role="list" aria-label="What you can do">
           {TILES.map((t) => (
@@ -160,7 +157,7 @@ export default function SignInLanding({ emailForm }: { emailForm: React.ReactNod
         <section className="zb-card" aria-label="Sign in">
           <h2>{step === "code" ? "Enter your code" : askName ? "Welcome to ZamraBooking" : `Welcome back${name ? `, ${name.split(" ")[0]}` : ""}`}</h2>
           <p className="zb-sub">
-            {useEmail ? "Sign in with the email and password of your account." : step === "code" ? <>We sent a 6-digit code {channel === "sms" ? "by SMS" : "on WhatsApp"} to <b>{country} {mobile}</b>.</> : method === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with Google or your mobile number."}
+            {useEmail ? "Sign in with the email and password of your account." : step === "code" ? <>We sent a 6-digit code {channel === "sms" ? "by SMS" : "on WhatsApp"} to <b>{country} {mobile}</b>.</> : method === "mobile" ? "Enter your name and mobile number to search and book." : "Sign in with your mobile number to search and book."}
           </p>
           {goingTo && step === "phone" && <p className="zb-going">Sign in to continue to <b>{goingTo}</b></p>}
           {error && <p className="zb-err" role="alert">{error}</p>}
@@ -238,8 +235,6 @@ body:has(.zb-signin) .site-footer.zamra-footer{margin-top:0!important}
 .zb-head{grid-area:head;align-self:end}.zb-tiles{grid-area:tiles;align-self:start}.zb-card{grid-area:card}
 .zb-google{display:flex;flex-direction:column;align-items:center;gap:10px;margin:4px 0 14px}.zb-google-btn{min-height:44px;display:flex;justify-content:center}
 .zb-or{display:flex;align-items:center;gap:10px;width:100%;color:#64748b;font-size:13px}.zb-or::before,.zb-or::after{content:"";flex:1;height:1px;background:#e2e8f0}
-.zb-home{display:inline-block;border-radius:16px}.zb-home:focus-visible,.zb-browse:focus-visible{outline:3px solid #FFD180;outline-offset:3px}
-.zb-browse{display:inline-block;margin-top:12px;color:#fff;font-weight:700;font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .zb-logo{width:64px;height:64px;border-radius:16px;box-shadow:0 10px 24px rgba(0,0,0,.25);background:#fff}
 .zb-head h1{margin:22px 0 10px;font-size:clamp(32px,4.6vw,54px);line-height:1.05;letter-spacing:-.03em;font-weight:800}
 .zb-head h1 span{background:linear-gradient(90deg,#FFD180,#FFB74D,#FF8A65);-webkit-background-clip:text;background-clip:text;color:transparent}

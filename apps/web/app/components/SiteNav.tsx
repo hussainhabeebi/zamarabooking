@@ -7,7 +7,7 @@ import { API, ApiError, apiCall, readCustomerToken, signOut } from "../lib/custo
 import { CURRENCY_EVENT, isPrefCurrency, readPrefCurrency, savePrefCurrency, syncAccountCurrency, type PrefCurrency } from "../lib/currency-pref";
 import { SHOWN_CURRENCIES } from "../lib/fx";
 import { CUSTOMER_SIGN_IN_REQUIRED, HOTELS_ENABLED } from "../lib/features";
-import { isOpenPath } from "../lib/login-gate";
+import { isBookingHandoff, isOpenPath } from "../lib/login-gate";
 
 function flightSearchUrl() { return "/#flight-search"; }
 
@@ -50,7 +50,8 @@ export default function SiteNav() {
       } catch (err) {
         if (!cancelled) setAccountName("");
         // Sign-in first: a session that ended (e.g. signed in on another device) goes back to the sign-in page.
-        if (CUSTOMER_SIGN_IN_REQUIRED && err instanceof ApiError && err.status === 401 && !isOpenPath(window.location.pathname)) {
+        if (CUSTOMER_SIGN_IN_REQUIRED && err instanceof ApiError && err.status === 401 && !isOpenPath(window.location.pathname)
+            && !isBookingHandoff(window.location.pathname, window.location.search)) {
           signOut();
           window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
         }

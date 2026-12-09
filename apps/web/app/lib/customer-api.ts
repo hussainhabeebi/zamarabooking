@@ -12,7 +12,7 @@ export function readCustomerToken(): string {
 
 export function signOut() {
   document.cookie = "zamra_token=; Path=/; Max-Age=0; SameSite=Lax; Secure";
-  // Google One Tap must not sign the customer straight back in (components/GoogleOneTap.tsx).
+  // Google One Tap on the sign-in page must not sign the customer straight back in (login/GoogleButton.tsx).
   try { localStorage.setItem("zb_onetap_signed_out", "1"); } catch {}
 }
 
