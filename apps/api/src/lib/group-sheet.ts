@@ -17,7 +17,7 @@
 //   paying for right now); between changes Zamra's own count goes down as customers book.
 // Nothing here touches bookings, payments or the seat holds.
 
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import { flightChecks, groupSheetRows, manualFares, tenants } from "@zamrabooking/db/schema";
 import type { Db } from "@zamrabooking/db";
 import type { Env } from "../types.js";
@@ -501,8 +501,9 @@ export async function syncAllGroupSheets(env: Env, db: Db) {
 
 // ── Staff decisions on a flight check ────────────────────────────────────────
 
-export async function listFlightChecks(db: Db, tenantId: string) {
-  return db.select().from(flightChecks).where(and(eq(flightChecks.tenantId, tenantId), eq(flightChecks.status, "PENDING")))
+// Pending checks for today and later only: a flight that has already flown can't change the website.
+export async function listFlightChecks(db: Db, tenantId: string, now = new Date()) {
+  return db.select().from(flightChecks).where(and(eq(flightChecks.tenantId, tenantId), eq(flightChecks.status, "PENDING"), gte(flightChecks.travelDate, istDay(now))))
     .orderBy(flightChecks.travelDate).limit(200);
 }
 
@@ -520,7 +521,8 @@ export async function decideFlightCheck(env: Env, db: Db, tenantId: string, id: 
     && x.apiFlightNumber === check.apiFlightNumber && x.apiDepartureTime === check.apiDepartureTime && x.apiArrivalTime === check.apiArrivalTime;
   const checks = opts.sameFlight
     ? (await db.select().from(flightChecks).where(and(eq(flightChecks.tenantId, tenantId), eq(flightChecks.status, "PENDING"),
-        eq(flightChecks.origin, check.origin), eq(flightChecks.destination, check.destination)))).filter(same)
+        eq(flightChecks.origin, check.origin), eq(flightChecks.destination, check.destination),
+        gte(flightChecks.travelDate, istDay(deps.now ?? new Date()))))).filter(same)
     : [check];
   const stateOf = new Map((await db.select().from(groupSheetRows).where(and(eq(groupSheetRows.tenantId, tenantId),
     inArray(groupSheetRows.rowKey, [...new Set(checks.map((x) => x.rowKey))])))).map((g) => [g.rowKey, g]));
