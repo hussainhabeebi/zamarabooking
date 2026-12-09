@@ -20,7 +20,7 @@ export const DEFAULT_API_VERSION = "v21.0";
 const GRAPH = "https://graph.facebook.com";
 
 export type WaTemplateKey = "fare_drop" | "booking_confirmation" | "otp"
-  | "payment_received" | "ticket_issued" | "trip_reminder" | "booking_reminder" | "group_booking_alert";
+  | "payment_received" | "ticket_issued" | "trip_reminder" | "booking_reminder" | "group_booking_alert" | "group_request_alert";
 export interface WaTemplateRef { name: string; language: string }
 
 // Names and languages of the templates in docs/whatsapp-cloud-api.md.
@@ -33,6 +33,7 @@ export const DEFAULT_TEMPLATES: Record<WaTemplateKey, WaTemplateRef> = {
   trip_reminder:        { name: "zamra_trip_reminder",      language: "en" },
   booking_reminder:     { name: "zamra_booking_reminder",   language: "en" },
   group_booking_alert:  { name: "zamra_group_booking_alert", language: "en" },   // staff alert (docs/group-fares.md)
+  group_request_alert:  { name: "zamra_group_request_alert", language: "en" },   // staff alert (docs/group-requests.md)
 };
 
 export interface WaCloudConfig {

@@ -23,7 +23,7 @@ export const STAFF_SECTIONS = [
   { key: "support",          label: "Customer support",                    paths: ["/support-requests"] },
   { key: "finance",          label: "Finance reports",                     paths: ["/finance"] },
   { key: "logs",             label: "API logs",                            paths: ["/supplier-logs"] },
-  { key: "manual_fares",     label: "Manual fares (price table & sheet sync)", paths: ["/flight-sources/manual/fares", "/flight-sources/manual/sync"] },
+  { key: "manual_fares",     label: "Manual fares (price table, sheet sync & group requests)", paths: ["/flight-sources/manual/fares", "/flight-sources/manual/sync", "/flight-sources/group-requests"] },
   // Customer names / emails / phones in analytics also need the "bookings" section (routes/admin/analytics.ts).
   { key: "analytics",        label: "Customer analytics & reports",        paths: ["/analytics"] },
   { key: "visa",             label: "Visa applications & price list",      paths: ["/visa"] },

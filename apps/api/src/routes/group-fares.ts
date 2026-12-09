@@ -5,6 +5,10 @@
 //   GET /api/group-fares/match?origin=&destination=&date=&adults=&children=&infants=[&airline=&flightNumber=]
 //                                 — group fares for a flight search (shown next to live fares)
 //   GET /api/group-fares/:id?adults=&children=&infants=     — one fare + the price for that party
+//   POST /api/group-fares/:id/request {adults, children, infants, browserKey}
+//                                 — booking page opened: { requestOnly } and, for sheet fares, the saved request
+//   POST /api/group-fares/requests/:id/submit {name, phone, email?, browserKey}
+//                                 — REQUEST FOR BOOKING: the same request becomes SUBMITTED, staff WhatsApp alert
 //
 // Prices are worked out on every request from the fare as it is now in Admin (no caching), with
 // the same markup the checkout charges. Inactive, unpublished, sale-ended or departed fares are
@@ -17,6 +21,8 @@ import type { Env, Variables } from "../types.js";
 import { getManualSettings, manualFareToNormalized, inrConverter } from "../lib/flight-sources.js";
 import { groupFareOnSale, groupFarePaxProblem } from "../lib/group-fares.js";
 import { customerPrice } from "./book.js";
+import { optionalCustomerId } from "../lib/optional-customer.js";
+import { isRequestOnlyFare, openGroupRequest, publicRequest, submitGroupRequest } from "../lib/group-requests.js";
 
 export const groupFareRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -49,6 +55,7 @@ function publicFare(row: Row) {
     baggage: { checked: row.checkedBaggage || "As per airline", cabin: row.cabinBaggage || "As per airline" },
     isRefundable: row.isRefundable,
     seatsLeft: Math.max(0, row.seatsAvailable), seatsTotal: row.seatsTotal,
+    requestOnly: isRequestOnlyFare(row),   // sheet fares: booking request, staff collect payment (lib/group-requests.ts)
     minPax: row.minPax, maxPax: row.maxPax,
     saleEndsAt: row.saleEndsAt ? new Date(row.saleEndsAt).toISOString() : null,
   };
@@ -153,4 +160,41 @@ groupFareRoutes.get("/:id", async (c) => {
       book: bookLink(row, priced.fare),
     },
   }, 200, NO_STORE);
+});
+
+// ── Booking requests (sheet group fares: no online payment, lib/group-requests.ts) ──────────────
+
+const BROWSER_KEY = /^[A-Za-z0-9_-]{16,64}$/;
+const browserKeyOf = (v: unknown) => (typeof v === "string" && BROWSER_KEY.test(v) ? v : null);
+
+groupFareRoutes.post("/:id/request", async (c) => {
+  const tenantId = c.get("tenantId");
+  const id = c.req.param("id");
+  const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return c.json({ requestOnly: false }, 200, NO_STORE);
+  const [any] = await c.get("db").select().from(manualFares).where(and(eq(manualFares.tenantId, tenantId), eq(manualFares.id, id))).limit(1);
+  if (!any || !isRequestOnlyFare(any)) return c.json({ requestOnly: false }, 200, NO_STORE);   // other fares: normal checkout
+  const settings = await getManualSettings(c.env, tenantId);
+  const [row] = settings.groupFares ? await onSaleRows(c, tenantId, id) : [];
+  if (!row) return c.json({ requestOnly: true, errorCode: "GROUP_FARE_UNAVAILABLE", error: "This group fare is no longer available." }, 404, NO_STORE);
+  const num = (v: unknown, fallback: number, max: number) => count(v == null ? undefined : String(v), fallback, max);
+  const pax = { adults: Math.max(1, num(body.adults, 1, 9)), children: num(body.children, 0, 6), infants: num(body.infants, 0, 4) };
+  const userId = await optionalCustomerId(c);
+  const browserKey = browserKeyOf(body.browserKey);
+  if (!userId && !browserKey) return c.json({ requestOnly: true, error: "Please reload the page." }, 400, NO_STORE);   // a guest's page always sends its key
+  const priced = await priceFor(c, tenantId, row, pax);
+  const request = await openGroupRequest(c.get("db"), tenantId, row, { userId, browserKey, pax, fareTotal: priced?.total ?? null });
+  return c.json({ requestOnly: true, request: publicRequest(request), problem: groupFarePaxProblem(row, pax) }, 200, NO_STORE);
+});
+
+groupFareRoutes.post("/requests/:id/submit", async (c) => {
+  const tenantId = c.get("tenantId");
+  const id = c.req.param("id");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return c.json({ error: "We couldn't find this request." }, 404, NO_STORE);
+  const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  const r = await submitGroupRequest(c.env, c.get("db"), tenantId, id, {
+    userId: await optionalCustomerId(c), browserKey: browserKeyOf(body.browserKey), name: body.name, phone: body.phone, email: body.email,
+  });
+  if (!r.ok) return c.json({ error: r.error }, r.status, NO_STORE);
+  return c.json({ ok: true, request: publicRequest(r.request), alreadySubmitted: r.alreadySubmitted }, 200, NO_STORE);
 });

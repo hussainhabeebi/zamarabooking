@@ -16,6 +16,8 @@ import PassengerDateInput from "../components/PassengerDateInput";
 import { passengerDatesProblem } from "../lib/passenger-dates";
 import { CURRENCY_EVENT, readPrefCurrency, savePrefCurrency } from "../lib/currency-pref";
 import { browserTracking, isUuid } from "../lib/visitor";
+import GroupRequestPanel, { groupRequestCss } from "./GroupRequestPanel";
+import { browserKey, type GroupRequest } from "../lib/group-request";
 import { AED_PAYMENTS_ENABLED, convertInr, fetchFxRates, formatIn, GCC, isShownCurrency, type DisplayCurrency, type FxRates } from "../lib/fx";
 
 type Passenger = {
@@ -313,6 +315,8 @@ export default function BookPage() {
 
   // Auth state
   const [token, setToken] = useState("");
+  // Sheet group fares are booked on request, not paid online (GroupRequestPanel, docs/group-requests.md).
+  const [groupReq, setGroupReq] = useState<{ status: "checking" } | { status: "ready"; request: GroupRequest } | { status: "error"; error: string } | null>(null);
   const [savedPassengers, setSavedPassengers] = useState<SavedPassenger[]>([]);
   const [saveDetails, setSaveDetails] = useState(false);
 
@@ -402,6 +406,23 @@ export default function BookPage() {
       isRefundable:  q.get("ref") === "1",
       cabinChecked:  urlBag.checked,
     });
+
+    if (supplier.toUpperCase() === "MANUAL") {
+      setGroupReq({ status: "checking" });
+      const t = getToken();
+      fetch(`${apiUrl}/api/group-fares/${encodeURIComponent(fareId)}/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra", ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+        body: JSON.stringify({ adults, children, infants, browserKey: browserKey() }),
+      })
+        .then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) as { requestOnly?: boolean; request?: GroupRequest; error?: string } }))
+        .then(({ ok, d }) => {
+          if (!d.requestOnly) setGroupReq(null);   // other manual fares: normal checkout
+          else if (ok && d.request) setGroupReq({ status: "ready", request: d.request });
+          else setGroupReq({ status: "error", error: d.error ?? "This group fare is no longer available." });
+        })
+        .catch(() => setGroupReq(null));   // can't tell: checkout itself refuses sheet group fares
+    }
 
     const tt = q.get("tripType");
     if (tt === "ROUNDTRIP" || tt === "MULTICITY") setTripType(tt);
@@ -1006,14 +1027,14 @@ export default function BookPage() {
   }
 
   return (
-    <main className="ck"><style>{css}{checkoutCss}{itinCss}</style>
+    <main className="ck"><style>{css}{checkoutCss}{itinCss}{groupRequestCss}</style>
       <header>
         <button type="button" aria-label={reviewing ? "Edit traveller details" : "Back to results"} disabled={submitting} onClick={() => reviewing ? setReviewing(false) : history.back()}>‹</button>
-        <div><b>{reviewing ? "Review your booking" : "Complete your booking"}</b><span>{reviewing ? "Check names and contact details" : "Continue as a guest — no account required"}</span></div>
+        <div><b>{reviewing ? "Review your booking" : "Complete your booking"}</b><span>{groupReq ? "Group fare · booked on request, no online payment" : reviewing ? "Check names and contact details" : "Continue as a guest — no account required"}</span></div>
         <i>🔒</i>
       </header>
 
-      <p className="checkoutProgress">{reviewing ? "Step 2 of 2 · Review" : "Step 1 of 2 · Traveller details"}</p>
+      {!groupReq && <p className="checkoutProgress">{reviewing ? "Step 2 of 2 · Review" : "Step 1 of 2 · Traveller details"}</p>}
 
       {fareExpired && (
         <div className="err" role="alert">
@@ -1086,7 +1107,7 @@ export default function BookPage() {
         </section>
       )}
 
-      {fare && fare.supplier.toUpperCase() !== "TRIPJACK" && legBaggage.length > 0 && <StaffBaggageNotice legs={legBaggage} />}
+      {fare && !groupReq && fare.supplier.toUpperCase() !== "TRIPJACK" && legBaggage.length > 0 && <StaffBaggageNotice legs={legBaggage} />}
 
       {reviewLoading && <div className="prebook-banner" style={{ background: "#eff6ff", border: "1px solid #bfdbfe", color: "#1d4ed8", borderRadius: 12, padding: "10px 12px", marginBottom: 12, fontSize: 13 }}>Checking live availability and fare rules with the airline…</div>}
       {reviewError && <div className="err"><b>Couldn't confirm this fare</b><span>{reviewError} You can still continue; availability is re-checked when you book.</span></div>}
@@ -1096,6 +1117,15 @@ export default function BookPage() {
           <span>{review.fareAlert.message ?? `Fare changed${review.fareAlert.oldFare ? ` from ₹${review.fareAlert.oldFare}` : ""}${review.fareAlert.newFare ? ` to ₹${review.fareAlert.newFare}` : ""}.`} Please check the total before paying.</span>
         </div>
       )}
+      {groupReq?.status === "checking" && <div className="checkBanner"><span className="spinner" /> Loading the group fare…</div>}
+      {groupReq?.status === "error" && <div className="err" role="alert"><b>Couldn&apos;t open this group fare</b><span>{groupReq.error}</span><a href="/group-fares">See other group fares</a></div>}
+      {groupReq?.status === "ready" && fare && (
+        <GroupRequestPanel apiUrl={apiUrl} token={token} request={groupReq.request}
+          onSubmitted={(request) => setGroupReq({ status: "ready", request })}
+          flight={{ origin: fare.origin, destination: fare.destination, label: [fare.airlineName, fare.flightNumber].filter(Boolean).join(" "), travellers: travellerSummary,
+            date: /^\d{4}-\d{2}-\d{2}/.test(fare.departureTime) ? new Date(`${fare.departureTime.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "" }} />
+      )}
+      {!groupReq && <>
       <FareOptionSwitcher money={(n) => shownTotal(n)} currentPrice={fare?.totalFare ?? 0} disabled={submitting || !!pendingPayment} />
 
       {review && review.fareIdentifiers.length > 0 && !review.fareIdentifiers.every((f) => f === "PUBLISHED") && (
@@ -1417,6 +1447,7 @@ export default function BookPage() {
           </button>
         </div>
       </form>
+      </>}
     </main>
   );
 }
