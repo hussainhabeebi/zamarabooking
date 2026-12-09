@@ -32,6 +32,18 @@ test("redirect keeps where the visitor was going", () => {
   assert.equal(signInRedirect("/book", "?fare=abc&adults=1", false), "/login?next=%2Fbook%3Ffare%3Dabc%26adults%3D1");
   assert.equal(signInRedirect("/account", "", false), "/login?next=%2Faccount");
   assert.equal(signInRedirect("/book", "", true), null);
+});
+
+test("WhatsApp / API booking hand-off links open without sign-in", () => {
+  const token = "a".repeat(64);
+  assert.equal(signInRedirect("/book", `?session=${token}`, false), null);
+  assert.equal(signInRedirect("/book", `?session=${token}&pc=AED`, false), null);
+  assert.equal(signInRedirect("/checkout/abc123", "", false), null);
+  assert.equal(signInRedirect("/pay", "?b=1", false), null);
+  // Not a hand-off: an empty or odd session value still asks for sign-in.
+  assert.equal(signInRedirect("/book", "?session=", false), "/login?next=%2Fbook%3Fsession%3D");
+  assert.equal(signInRedirect("/book", "?session=../x", false), "/login?next=%2Fbook%3Fsession%3D..%2Fx");
+  assert.equal(signInRedirect("/account", `?session=${token}`, false), `/login?next=%2Faccount%3Fsession%3D${token}`);
   assert.equal(signInRedirect("/privacy", "", false), null);
 });
 

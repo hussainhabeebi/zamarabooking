@@ -5,6 +5,12 @@
 // Payment returns, /pay and /checkout links, guest "find my booking" (/trips) and legal pages stay open.
 const SIGN_IN_PREFIXES = ["/book", "/account", "/wallet"];
 
+/** Booking hand-off links made by the WhatsApp bot / integrations API (POST /api/integrations/checkout-sessions →
+ *  /book?session=<token>): the token carries the fare and travellers, so the customer books without signing in. */
+export function isBookingHandoff(pathname: string, search: string): boolean {
+  return pathname === "/book" && /^[A-Za-z0-9_-]{16,}$/.test(new URLSearchParams(search).get("session") ?? "");
+}
+
 export const SIGN_IN_PATH = "/login";
 export const SESSION_COOKIE = "zamra_token";
 /** Set after "enter with name + mobile number" (no account): lets the visitor through the gate. */
@@ -24,7 +30,7 @@ export function isOpenPath(pathname: string): boolean {
 
 /** Where to send a visitor without a session, or null to let the request through. */
 export function signInRedirect(pathname: string, search: string, hasSession: boolean): string | null {
-  if (hasSession || isOpenPath(pathname)) return null;
+  if (hasSession || isOpenPath(pathname) || isBookingHandoff(pathname, search)) return null;
   return `${SIGN_IN_PATH}?next=${encodeURIComponent(`${pathname}${search}`)}`;
 }
 

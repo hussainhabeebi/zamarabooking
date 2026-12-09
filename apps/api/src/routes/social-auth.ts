@@ -7,7 +7,7 @@ import { and, eq, gt, lt } from "drizzle-orm";
 import { users, socialAuthChallenges } from "@zamrabooking/db/schema";
 import { hashProof, verifySocialIdentity, type SocialProvider } from "../lib/social-identity.js";
 import type { Env, Variables } from "../types.js";
-import { saveCustomerSession } from "../lib/customer-session.js";
+import { CUSTOMER_SESSION_DAYS, saveCustomerSession } from "../lib/customer-session.js";
 import { recordSignIn } from "../lib/sign-ins.js";
 
 export const socialAuthRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -113,12 +113,14 @@ socialAuthRoutes.post("/complete", zValidator("json", z.object({
   }
   if (!user.isActive || user.role !== "CUSTOMER") throw new HTTPException(403, { message: "Customer sign-in unavailable for this account." });
 
+  // Same as WhatsApp-code sign-in: the device stays signed in for a year (Google One Tap, login page, checkout).
   const sessionId = crypto.randomUUID();
+  const seconds = CUSTOMER_SESSION_DAYS * 86400;
   const token = await new SignJWT({ userId: user.id, tenantId, role: "CUSTOMER", scope: "customer-profile", sessionId })
-    .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("24h")
+    .setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime(`${CUSTOMER_SESSION_DAYS * 24}h`)
     .sign(new TextEncoder().encode(c.env.JWT_SECRET));
-  await saveCustomerSession(c.env.SESSIONS_KV, user.id, tenantId, sessionId, 86400);
+  await saveCustomerSession(c.env.SESSIONS_KV, user.id, tenantId, sessionId, seconds);
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   await recordSignIn(db, tenantId, user.id, `social:${body.provider}`, c.req);   // never throws
-  return c.json({ token, expiresIn: 86400, customer: { name: user.name, email: user.email } });
+  return c.json({ token, expiresIn: seconds, customer: { name: user.name, email: user.email } });
 });

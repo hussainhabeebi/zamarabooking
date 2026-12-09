@@ -26,6 +26,22 @@ other public pages open without sign-in. The sign-in page (mobile number + Whats
 **booking a flight** (`/book`), **Account** (the menu's Account link) and **Wallet**, and keeps the page in `?next=`.
 The list is `SIGN_IN_PREFIXES` in `apps/web/app/lib/login-gate.ts`. The sign-in page links back to the flight search.
 
+## Google One Tap + WhatsApp code (9 Dec 2026)
+
+- **Google One Tap** (`apps/web/app/components/GoogleOneTap.tsx`, on every page except sign-in, `/book`, checkout,
+  payment and admin): a visitor who is not signed in sees Google's "Continue as …" box 1.5 s after arriving
+  (once per browser visit). One tap signs them in; later visits sign in automatically (`auto_select`). After
+  "Sign out" the box still shows but does not sign in by itself until they tap it.
+- **Sign-in page:** "Continue with Google" above the mobile number + WhatsApp code (`login/GoogleButton.tsx`).
+- Google sessions now last **365 days**, the same as the WhatsApp code (`CUSTOMER_SESSION_DAYS`, `lib/customer-session.ts`).
+- Everything Google stays hidden until the API has `GOOGLE_CLIENT_ID` (check: `GET /api/auth/social/providers`).
+  Setup: Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application), Authorized
+  JavaScript origins `https://zamrabooking.com` and `https://www.zamrabooking.com`; then
+  `wrangler secret put GOOGLE_CLIENT_ID` on the API Worker. No client secret is needed.
+- **WhatsApp / API bookings are unchanged:** hand-off links `/book?session=<token>` from
+  `POST /api/integrations/checkout-sessions`, `/checkout/<token>` links and `/pay` links open without sign-in,
+  and no Google box is shown on them (`isBookingHandoff` in `login-gate.ts`, tested in `test/login-gate.test.cjs`).
+
 ## WhatsApp codes and staying signed in (Dec 2026)
 
 - **Code by WhatsApp:** `POST /api/auth/customer/otp/request` sends the code by SMS when an SMS provider is set up

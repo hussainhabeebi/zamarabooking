@@ -1050,7 +1050,7 @@ export default function BookPage() {
       {!token && !reviewing && (
         <div className="loginBanner">
           <SocialSignIn apiUrl={apiUrl} onSuccess={(result) => {
-            document.cookie = `zamra_token=${result.token}; Path=/; SameSite=Lax; Secure; Max-Age=86400`;
+            document.cookie = `zamra_token=${result.token}; Path=/; SameSite=Lax; Secure; Max-Age=${result.expiresIn ?? 86400}`;
             setToken(result.token); setShowLogin(false);
             setEmail((previous) => previous || result.customer.email || "");
             void fetchSavedPassengers(result.token);

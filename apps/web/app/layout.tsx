@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./site-shell.css";
 import SiteNav from "./components/SiteNav";
+import GoogleOneTap from "./components/GoogleOneTap";
 import SiteFooter from "./components/SiteFooter";
 import Tracking from "./components/Tracking";
 import ReferralCapture from "./components/ReferralCapture";
@@ -57,6 +58,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SiteFooter />
         <Tracking />
         <ReferralCapture />
+        <GoogleOneTap />
       </body>
     </html>
   );

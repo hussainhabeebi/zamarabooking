@@ -2,32 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-type Challenge = { challengeId: string; nonce: string; clientId: string; redirectUri?: string; proof: string };
-type Result = { token: string; customer: { name: string | null; email: string | null } };
-type AppleResponse = { authorization: { id_token: string; code: string; state: string }; user?: { name?: { firstName?: string; lastName?: string } } };
-declare global {
-  interface Window {
-    google?: { accounts: { id: {
-      initialize: (options: { client_id: string; nonce: string; callback: (result: { credential: string }) => void; auto_select: boolean }) => void;
-      renderButton: (node: HTMLElement, options: { theme: string; size: string; text: string }) => void;
-      cancel: () => void;
-    } } };
-    AppleID?: { auth: { init: (options: { clientId: string; scope: string; redirectURI: string; state: string; nonce: string; usePopup: boolean }) => void;
-      signIn: () => Promise<AppleResponse> } };
-  }
-}
-const scripts = new Map<string, Promise<void>>();
-function loadScript(src: string) {
-  if (!scripts.has(src)) scripts.set(src, new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = src; script.async = true;
-    const timer = window.setTimeout(() => { scripts.delete(src); reject(new Error("Sign-in took too long to load.")); }, 12000);
-    script.onload = () => { clearTimeout(timer); resolve(); };
-    script.onerror = () => { clearTimeout(timer); scripts.delete(src); script.remove(); reject(new Error("Sign-in could not load.")); };
-    document.head.appendChild(script);
-  }));
-  return scripts.get(src)!;
-}
+import { APPLE_SCRIPT, GOOGLE_SCRIPT, completeSocial, loadScript, socialProviders, startSocial, type SocialChallenge as Challenge, type SocialResult as Result } from "../lib/social-signin";
 
 export default function SocialSignIn({ apiUrl, onSuccess }: { apiUrl: string; onSuccess: (result: Result) => void }) {
   const googleButton = useRef<HTMLDivElement>(null);
@@ -38,19 +13,11 @@ export default function SocialSignIn({ apiUrl, onSuccess }: { apiUrl: string; on
   const [error, setError] = useState("");
   const [available, setAvailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const headers = { "Content-Type": "application/json", "x-tenant-slug": "zamra" };
 
   async function complete(provider: "google" | "apple", challenge: Challenge, idToken: string, extra: object = {}) {
     setBusy(true); setError("");
     try {
-      const res = await fetch(`${apiUrl}/api/auth/social/complete`, {
-        method: "POST", headers,
-        body: JSON.stringify({ provider, challengeId: challenge.challengeId, proof: challenge.proof, idToken, ...extra }),
-        signal: AbortSignal.timeout(20000),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error ?? "Sign-in failed. Continue as a guest or retry.");
-      onSuccessRef.current(result);
+      onSuccessRef.current(await completeSocial(apiUrl, provider, challenge, idToken, extra));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed. Your details are still here.");
       setAttempt((v) => v + 1);
@@ -60,26 +27,15 @@ export default function SocialSignIn({ apiUrl, onSuccess }: { apiUrl: string; on
   useEffect(() => {
     let active = true;
     setApple(null);
-    const prepare = async (provider: "google" | "apple") => {
-      const proof = crypto.randomUUID() + crypto.randomUUID();
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(proof));
-      const proofHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-      const res = await fetch(`${apiUrl}/api/auth/social/start`, {
-        method: "POST", headers, body: JSON.stringify({ provider, proofHash }), signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) throw new Error("Sign-in is unavailable. You can continue as a guest.");
-      return { ...await res.json(), proof } as Challenge;
-    };
+    const prepare = (provider: "google" | "apple") => startSocial(apiUrl, provider);
     void (async () => {
       try {
-        const response = await fetch(`${apiUrl}/api/auth/social/providers`, { signal: AbortSignal.timeout(10000) });
-        if (!response.ok) return;
-        const providers = await response.json() as { google: boolean; apple: boolean };
+        const providers = await socialProviders(apiUrl);
         if (!active) return;
         setAvailable(providers.google || providers.apple);
         const results = await Promise.allSettled([
           providers.google ? (async () => {
-            await loadScript("https://accounts.google.com/gsi/client");
+            await loadScript(GOOGLE_SCRIPT);
             const challenge = await prepare("google");
             if (!active || !googleButton.current || !window.google) return;
             window.google.accounts.id.initialize({ client_id: challenge.clientId, nonce: challenge.nonce, auto_select: false,
@@ -88,7 +44,7 @@ export default function SocialSignIn({ apiUrl, onSuccess }: { apiUrl: string; on
             window.google.accounts.id.renderButton(googleButton.current, { theme: "outline", size: "large", text: "continue_with" });
           })() : Promise.resolve(),
           providers.apple ? (async () => {
-            await loadScript("https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js");
+            await loadScript(APPLE_SCRIPT);
             const challenge = await prepare("apple");
             if (active) setApple(challenge);
           })() : Promise.resolve(),
