@@ -423,7 +423,8 @@ function WhatsAppSettings() {
       trip_reminder:        { name: "zamra_trip_reminder",      language: "en" },
       booking_reminder:     { name: "zamra_booking_reminder",   language: "en" },
       group_booking_alert:  { name: "zamra_group_booking_alert", language: "en" },
-    } as Record<"fare_drop" | "booking_confirmation" | "otp" | "payment_received" | "ticket_issued" | "trip_reminder" | "booking_reminder" | "group_booking_alert", { name: string; language: string }>,
+      group_request_alert:  { name: "zamra_group_request_alert", language: "en" },
+    } as Record<"fare_drop" | "booking_confirmation" | "otp" | "payment_received" | "ticket_issued" | "trip_reminder" | "booking_reminder" | "group_booking_alert" | "group_request_alert", { name: string; language: string }>,
     platformCloud: false,
   });
   const [statusDetail, setStatusDetail] = useState("");
@@ -608,6 +609,7 @@ function WhatsAppSettings() {
                 ["trip_reminder", "Trip reminder (day before)"],
                 ["booking_reminder", "Unfinished booking reminder"],
                 ["group_booking_alert", "Group booking alert (staff)"],
+                ["group_request_alert", "Group booking request (staff)"],
               ] as const).map(([key, label]) => (
                 <Fragment key={key}>
                   <div>

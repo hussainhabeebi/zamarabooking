@@ -873,6 +873,10 @@ async function bookOfflineFare(
   // Group fare (Zamra's blocked seats): take the seats before saving the booking, in one
   // conditional update, so two checkouts can't both get the last seats (lib/group-fares.ts).
   const groupFare = supplier === "MANUAL" && (raw as Record<string, unknown> | undefined)?.groupFare === true;
+  // Sheet group fares are booked on request (lib/group-requests.ts): no online booking or payment.
+  if (groupFare && (raw as Record<string, unknown>).source === "GROUP_SHEET") {
+    return fail(409, "GROUP_FARE_REQUEST_ONLY", "This group fare is booked on request. Please use REQUEST FOR BOOKING or contact us on WhatsApp.");
+  }
   const bookingId = crypto.randomUUID();
   let groupHold: { holdId: string; expiresAt: string } | null = null;
   if (groupFare) {

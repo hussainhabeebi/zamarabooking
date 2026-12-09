@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { API, apiHeaders } from "@/lib/api";
 import { GroupSheetPanel } from "./group-sheet";
+import { GroupRequests } from "./group-requests";
 
 type Fare = {
   id: string; source: "ADMIN" | "SHEET" | "GROUP_SHEET"; travelDate: string; origin: string; destination: string;
@@ -47,7 +48,34 @@ const CURRENCIES = ["INR", "AED", "SAR", "QAR", "OMR", "KWD", "BHD", "USD"];
 const CABINS: [string, string][] = [["ECONOMY", "Economy"], ["PREMIUM_ECONOMY", "Premium economy"], ["BUSINESS", "Business"], ["FIRST", "First"]];
 const price = (v: string | null, cur: string) => (v == null ? "—" : `${cur} ${Number(v).toLocaleString("en-IN")}`);
 
+// Two tabs: the fares themselves, and the booking requests for sheet group fares (?tab=requests).
 export default function ManualFaresPage() {
+  const [tab, setTab] = useState<"fares" | "requests">("fares");
+  const [newRequests, setNewRequests] = useState<number | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "requests") setTab("requests");
+    fetch(`${API}/api/admin/flight-sources/group-requests?status=SUBMITTED`, { headers: apiHeaders() })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => d && setNewRequests(d.counts?.SUBMITTED ?? 0)).catch(() => {});
+  }, []);
+  const go = (t: "fares" | "requests") => {
+    setTab(t);
+    history.replaceState(null, "", t === "requests" ? "?tab=requests" : location.pathname);
+  };
+  const tabStyle = (on: boolean): React.CSSProperties => ({ background: "none", border: "none", borderBottom: `2px solid ${on ? "#3b82f6" : "transparent"}`, color: on ? "#f1f5f9" : "#94a3b8", padding: "8px 4px", fontWeight: 700, fontSize: 14, cursor: "pointer" });
+  return (
+    <div>
+      <div role="tablist" style={{ display: "flex", gap: 20, borderBottom: "1px solid #334155", marginBottom: 16 }}>
+        <button role="tab" aria-selected={tab === "fares"} style={tabStyle(tab === "fares")} onClick={() => go("fares")}>Fares</button>
+        <button role="tab" aria-selected={tab === "requests"} style={tabStyle(tab === "requests")} onClick={() => go("requests")}>
+          Group requests{newRequests ? <span style={{ marginLeft: 6, background: "#f59e0b", color: "#111827", borderRadius: 999, padding: "1px 7px", fontSize: 11 }}>{newRequests} new</span> : null}
+        </button>
+      </div>
+      {tab === "fares" ? <FaresTab /> : <><h1 style={{ fontSize: 22, fontWeight: 700, color: "#f1f5f9", margin: "0 0 8px" }}>Group requests</h1><GroupRequests onCount={setNewRequests} /></>}
+    </div>
+  );
+}
+
+function FaresTab() {
   const [fares, setFares] = useState<Fare[] | null>(null);
   const [filter, setFilter] = useState({ from: today(), to: "", origin: "", destination: "", source: "", group: "" });
   const [settings, setSettings] = useState<ManualSettings | null>(null);
@@ -192,7 +220,7 @@ export default function ManualFaresPage() {
           <div style={{ fontSize: 13, color: "#cbd5e1", maxWidth: 720, lineHeight: 1.5 }}>
             <b style={{ color: "#f1f5f9" }}>Group fares on the website: {settings.groupFares ? <span style={{ color: "#86efac" }}>On</span> : <span style={{ color: "#fca5a5" }}>Off</span>}</b><br />
             Group fares marked <b>Published</b> and <b>Show in search</b> appear on the website (Group fares page and flight search) until their sale ends or the flight departs.
-            Seats are held for 30 minutes while a customer pays. Customers pay online; you issue the ticket and enter the PNR in Bookings, as for any manual fare.
+            Fares from the Google Sheet are booked on request (no online payment): customers send a booking request, listed under <b>Group requests</b>. Other group fares: seats are held for 30 minutes while a customer pays online; you issue the ticket and enter the PNR in Bookings.
           </div>
           <button disabled={!!busy} onClick={() => setGroupFaresOnline(!settings.groupFares)} style={settings.groupFares ? btnGhost : btn}>
             {busy === "switch" ? "Saving…" : settings.groupFares ? "Turn off on website" : "Turn on on website"}
@@ -352,8 +380,9 @@ function GroupAlertPhones({ phones, busy, onSave }: { phones: string[]; busy: bo
         style={{ flex: "1 1 260px", padding: "7px 10px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0" }} />
       <button disabled={busy} style={btn}>{busy ? "Saving…" : "Save numbers"}</button>
       <span style={{ flexBasis: "100%", color: "#94a3b8", fontSize: 12 }}>
-        When a customer pays for a group fare, these numbers get the route, date, flight, travellers, customer, amount and booking reference on WhatsApp.
-        Needs the approved template <code>zamra_group_booking_alert</code>; until then the message only reaches a number that has messaged the business number in the last 24 hours.
+        These numbers get a WhatsApp when a customer sends a REQUEST FOR BOOKING on a sheet group fare (template <code>zamra_group_request_alert</code>),
+        and when a customer pays online for another group fare (template <code>zamra_group_booking_alert</code>).
+        Until a template is approved, its message only reaches a number that has messaged the business number in the last 24 hours.
       </span>
     </form>
   );

@@ -24,6 +24,8 @@ import {
 } from "../../lib/group-sheet.js";
 import { sheetRef } from "../../lib/google-sheets.js";
 
+import { GROUP_REQUEST_STATUSES, GROUP_REQUEST_STATUS_KEYS, NOTE_KINDS, getGroupRequest, listGroupRequests, updateGroupRequest } from "../../lib/group-requests.js";
+
 export const flightSourcesAdminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 const mask = (v: string) => (!v ? "" : v.length > 8 ? `${v.slice(0, 4)}${"•".repeat(Math.min(v.length - 8, 12))}${v.slice(-4)}` : "•".repeat(v.length));
@@ -424,4 +426,38 @@ flightSourcesAdminRoutes.delete("/manual/fares/:id", async (c) => {
   if (!row) return c.json({ error: "Fare not found" }, 404);
   await auditFare(c, "MANUAL_FARE_DELETED", id, before, null);
   return c.json({ ok: true });
+});
+
+// ── Group fare booking requests (lib/group-requests.ts) ─────────────────────────────────────────
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+flightSourcesAdminRoutes.get("/group-requests", async (c) => {
+  const q = c.req.query();
+  const opt = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
+  const out = await listGroupRequests(c.get("db"), c.get("tenantId"), {
+    status: q.status && (q.status === "ALL" || q.status === "OPEN" || (GROUP_REQUEST_STATUS_KEYS as string[]).includes(q.status)) ? q.status : undefined,
+    q: (q.q ?? "").slice(0, 80), from: opt(q.from), to: opt(q.to), travelFrom: opt(q.travelFrom), travelTo: opt(q.travelTo),
+    page: Number(q.page) || 1,
+  });
+  return c.json({ ...out, statuses: GROUP_REQUEST_STATUSES });
+});
+
+flightSourcesAdminRoutes.get("/group-requests/:id", async (c) => {
+  const r = await getGroupRequest(c.get("db"), c.get("tenantId"), c.req.param("id"));
+  return r ? c.json(r) : c.json({ error: "Request not found" }, 404);
+});
+
+flightSourcesAdminRoutes.patch("/group-requests/:id", zValidator("json", z.object({
+  status:     z.enum(GROUP_REQUEST_STATUS_KEYS).optional(),
+  followUpAt: day.nullable().optional(),
+  note:       z.string().max(2000).optional(),
+  kind:       z.enum(NOTE_KINDS).optional(),
+})), async (c) => {
+  const tenantId = c.get("tenantId");
+  const body = c.req.valid("json");
+  const r = await updateGroupRequest(c.get("db"), tenantId, c.req.param("id"), c.get("userId") ?? null, body);
+  if (!r) return c.json({ error: "Request not found" }, 404);
+  if (r.changed) await audit(c.get("db"), { tenantId, userId: c.get("userId"), action: "GROUP_REQUEST_UPDATED", entity: "GroupRequest", entityId: r.before.id,
+    before: { status: r.before.status, followUpAt: r.before.followUpAt }, after: { status: r.after.status, followUpAt: r.after.followUpAt, note: body.note ? body.note.slice(0, 200) : undefined } });
+  return c.json(await getGroupRequest(c.get("db"), tenantId, c.req.param("id")));
 });
