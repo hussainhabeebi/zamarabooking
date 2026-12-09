@@ -1,14 +1,9 @@
 // Which customer-website paths need sign-in when CUSTOMER_SIGN_IN_REQUIRED is on (middleware.ts).
-// Kept open: the sign-in pages themselves, legal pages (checked by PhonePe, Meta and Google Ads),
-// payment returns and payment / e-ticket links sent by WhatsApp or email, guest "find my booking",
-// and the files the site needs to run (service worker, manifest, robots, icons).
-const OPEN_PREFIXES = [
-  "/login", "/forgot-password", "/reset-password",
-  "/privacy", "/terms", "/refund-policy", "/shipping-policy", "/contact", "/about",
-  "/pay", "/checkout", "/trips", "/visa/status", "/admin",
-  "/api/", "/_next/", "/.well-known/",
-];
-const OPEN_FILES = ["/sw.js", "/manifest.json", "/robots.txt", "/sitemap.xml", "/favicon.ico", "/icon.png", "/apple-icon.png"];
+// The site opens on the booking portal (home page, flight search and results stay open, Dec 2026);
+// sign-in is asked only where it is needed: booking a flight, the customer account and wallet.
+// The menu's "Account" link (or a direct /login visit) opens the sign-in page too.
+// Payment returns, /pay and /checkout links, guest "find my booking" (/trips) and legal pages stay open.
+const SIGN_IN_PREFIXES = ["/book", "/account", "/wallet"];
 
 export const SIGN_IN_PATH = "/login";
 export const SESSION_COOKIE = "zamra_token";
@@ -17,17 +12,20 @@ export const ENTRY_COOKIE = "zb_entry";
 // Once signed in, a device stays signed in (the API session also lasts a year).
 export const SESSION_DAYS = 365;
 
+/** True when the path needs a signed-in customer. */
+export function needsSignIn(pathname: string): boolean {
+  return SIGN_IN_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
+/** True when the path is open to visitors without a session. */
 export function isOpenPath(pathname: string): boolean {
-  if (OPEN_FILES.includes(pathname)) return true;
-  if (/\.(?:png|jpe?g|gif|webp|svg|ico|txt|xml|json|js|css|woff2?|webmanifest|map)$/i.test(pathname)) return true;
-  return OPEN_PREFIXES.some((p) => pathname === p.replace(/\/$/, "") || pathname.startsWith(p.endsWith("/") ? p : `${p}/`) || pathname === p);
+  return !needsSignIn(pathname);
 }
 
 /** Where to send a visitor without a session, or null to let the request through. */
 export function signInRedirect(pathname: string, search: string, hasSession: boolean): string | null {
   if (hasSession || isOpenPath(pathname)) return null;
-  const next = `${pathname}${search}`;
-  return next === "/" ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`;
+  return `${SIGN_IN_PATH}?next=${encodeURIComponent(`${pathname}${search}`)}`;
 }
 
 /** The sign-in page opened straight at the email form (for customers who have an email account). */
