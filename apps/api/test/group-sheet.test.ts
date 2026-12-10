@@ -4,7 +4,7 @@ import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
-import { decideFlightCheck, mapColumns, readRow, saveGroupSheetSettings, sheetDate, syncGroupSheet, type SheetsLike } from "../src/lib/group-sheet.js";
+import { decideFlightCheck, listFlightChecks, mapColumns, readRow, saveGroupSheetSettings, sheetDate, syncGroupSheet, type SheetsLike } from "../src/lib/group-sheet.js";
 import { findScheduledFlight, readFlight, type ScheduleClient, type ScheduledFlight } from "../src/lib/flight-schedule.js";
 import { columnLetter, sheetRef } from "../src/lib/google-sheets.js";
 import { flightSourcesAdminRoutes } from "../src/routes/admin/flight-sources.js";
@@ -450,6 +450,9 @@ test("Accept all / Keep mine for all: the same flight with the same difference o
   assert.equal(k.decided, 1);
   assert.equal((await pending()).length, 1);
   assert.equal((await pg.query<any>(`SELECT count(*) AS n FROM audit_logs WHERE action LIKE 'FLIGHT_CHECK_%'`)).rows[0].n, 3);
+  // Admin's list shows today and later only: the 6 Dec check disappears once that day has passed.
+  assert.deepEqual((await listFlightChecks(db, T, NOW)).map((x) => x.travelDate), ["2026-12-06"]);
+  assert.deepEqual(await listFlightChecks(db, T, new Date("2026-12-06T20:00:00Z")), []);   // 7 Dec in India
 });
 
 test("infant fare per airline: the sheet row's value first, then the airline's fixed ₹ price, then the general setting", async () => {
