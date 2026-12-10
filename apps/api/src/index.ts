@@ -53,6 +53,8 @@ import { purgeFareHistory } from "./lib/fare-history.js";
 
 // wrangler.toml [triggers] crons.
 const SHEET_SYNC_CRON = "41 * * * *";
+// With the hourly run above: the group fares sheet is read every 15 minutes (:11, :26, :41, :56).
+const GROUP_SHEET_CRON = "11,26,56 * * * *";
 
 export { TenantRateLimiter };
 
@@ -164,9 +166,15 @@ export default {
       await handleNotifyQueue(batch as MessageBatch<never>, env);
     }
   },
-  // Cron (wrangler.toml [triggers]): hourly Google Sheet sync of manual fares;
+  // Cron (wrangler.toml [triggers]): hourly Google Sheet sync of manual fares (group fares sheet every 15 minutes);
   // every 4 hours, re-check routes with fare alerts and refresh exchange rates.
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (event.cron === GROUP_SHEET_CRON) {
+      ctx.waitUntil(syncAllGroupSheets(env, createDb(env.DB))
+        .then((r) => console.info("[group-sheet] sync", JSON.stringify(r)))
+        .catch((err) => console.error("[group-sheet] sync", err)));
+      return;
+    }
     if (event.cron === SHEET_SYNC_CRON) {
       ctx.waitUntil(syncAllManualFareSheets(env, createDb(env.DB))
         .then((r) => console.info("[manual-fares] sheet sync", JSON.stringify(Object.fromEntries(Object.entries(r).map(([t, s]) => [t, { ok: s.ok, imported: s.imported, skipped: s.skipped }])))))

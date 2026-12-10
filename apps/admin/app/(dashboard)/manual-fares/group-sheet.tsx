@@ -1,6 +1,6 @@
 "use client";
 // Admin → Manual fares → Group fares sheet (docs/group-sheet.md): the client's Google Sheet of group fares.
-// Zamra reads it every hour, fills missing flight numbers / times from the airline schedule (in red in the
+// Zamra reads it every 15 minutes (and on "Sync sheet now" or the sheet's own "Update website now" menu), fills missing flight numbers / times from the airline schedule (in red in the
 // sheet), lists typed values that differ from the schedule for Accept / Keep mine, and imports the rows as
 // group fares.
 import { useCallback, useEffect, useState } from "react";
@@ -36,7 +36,7 @@ const fmtFn = (v: string | null) => (v ? v.replace(/^([A-Z0-9]{2})(\d)/, "$1 $2"
 const diff = (a: string | null, b: string | null) => (a ?? "") !== (b ?? "");
 
 export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
-  const [data, setData] = useState<{ settings: Settings; serviceAccountEmail: string | null; flightApiConfigured: boolean; checks: Check[] } | null>(null);
+  const [data, setData] = useState<{ settings: Settings; serviceAccountEmail: string | null; flightApiConfigured: boolean; checks: Check[]; sheetButton?: { createdAt: string } | null } | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -105,7 +105,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
             <input style={input} value={form.sheetUrl} onChange={(e) => setForm({ ...form, sheetUrl: e.target.value })} placeholder="https://docs.google.com/spreadsheets/d/…/edit?gid=…" />
           </label>
           <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
-            <label><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /> Read the sheet every hour</label>
+            <label><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /> Read the sheet every 15 minutes</label>
             <label><input type="checkbox" checked={form.flightCheck} onChange={(e) => setForm({ ...form, flightCheck: e.target.checked })} /> Check flight numbers and times with the airline schedule</label>
             <label><input type="checkbox" checked={form.autoPublish} onChange={(e) => setForm({ ...form, autoPublish: e.target.checked })} /> Publish new rows on the website straight away</label>
             <label>Seats when “Available Seats” is empty <input style={{ ...input, width: 70 }} type="number" min={0} max={999} value={form.defaultSeats} onChange={(e) => setForm({ ...form, defaultSeats: Number(e.target.value) })} /></label>
@@ -141,6 +141,7 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
           )}
         </form>
       )}
+      {open && <SheetButtonSetup info={data.sheetButton ?? null} call={call} onChange={load} />}
 
       {data.checks.length > 0 && (
         <div style={{ marginTop: 12, borderTop: "1px solid #1e293b", paddingTop: 12 }}>
@@ -183,6 +184,81 @@ export function GroupSheetPanel({ onImported }: { onImported: () => void }) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The "ZamraBooking → Update website now" menu inside the Google Sheet (Apps Script). The key is shown only
+// here, once, inside the script; making a new one stops the old script.
+export function sheetButtonScript(apiUrl: string, key: string): string {
+  return `// ZamraBooking: adds the menu "ZamraBooking → Update website now" to this Google Sheet.
+// Paste in Extensions → Apps Script, Save, then reload the sheet. Keep this key private.
+const ZAMRA_URL = ${JSON.stringify(`${apiUrl.replace(/\/$/, "")}/api/group-fares/sheet-sync`)};
+const ZAMRA_KEY = ${JSON.stringify(key)};
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu("ZamraBooking").addItem("Update website now", "zamraUpdateWebsite").addToUi();
+}
+
+function zamraUpdateWebsite() {
+  const ss = SpreadsheetApp.getActive();
+  SpreadsheetApp.flush();   // save the latest edits first
+  ss.toast("Updating the website…", "ZamraBooking", 60);
+  let message;
+  try {
+    const res = UrlFetchApp.fetch(ZAMRA_URL, {
+      method: "post", contentType: "application/json", muteHttpExceptions: true,
+      headers: { "x-tenant-slug": "zamra" },
+      payload: JSON.stringify({ key: ZAMRA_KEY }),
+    });
+    const data = JSON.parse(res.getContentText() || "{}");
+    message = data.message || ("Website not updated (error " + res.getResponseCode() + ").");
+  } catch (e) {
+    message = "Website not updated: " + e;
+  }
+  ss.toast(message, "ZamraBooking", 20);
+}
+`;
+}
+
+function SheetButtonSetup({ info, call, onChange }: {
+  info: { createdAt: string } | null;
+  call: (path: string, method: string, body?: unknown, label?: string) => Promise<any>;
+  onChange: () => Promise<void>;
+}) {
+  const [script, setScript] = useState("");
+  const [copied, setCopied] = useState(false);
+  return (
+    <div style={{ marginTop: 12, borderTop: "1px solid #1e293b", paddingTop: 12, display: "grid", gap: 8 }}>
+      <b style={{ color: "#f1f5f9" }}>“Update website now” button in the Google Sheet</b>
+      <span style={{ color: "#94a3b8", lineHeight: 1.6 }}>
+        Adds a <b>ZamraBooking → Update website now</b> menu to the sheet: one click reads the sheet straight away (like Sync sheet now) and shows the result in the sheet.
+        {info ? <> A button key was made on {new Date(info.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}. Making a new script stops the old one.</> : " No button set up yet."}
+      </span>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" style={btn} onClick={async () => {
+          if (info && !confirm("Make a new script? The script already in the sheet will stop working until it is replaced.")) return;
+          const d = await call("/button", "POST", {}, "button");
+          if (d?.key) { setScript(sheetButtonScript(API, d.key)); setCopied(false); await onChange(); }
+        }}>{info ? "Make a new script" : "Make the script"}</button>
+        {info && <button type="button" style={ghost} onClick={async () => {
+          if (!confirm("Switch the sheet's button off? Its script stops working.")) return;
+          const d = await call("/button", "DELETE", undefined, "button-off");
+          if (d) { setScript(""); await onChange(); }
+        }}>Switch the button off</button>}
+      </div>
+      {script && (
+        <div style={{ display: "grid", gap: 6 }}>
+          <ol style={{ margin: "0 0 0 18px", lineHeight: 1.7 }}>
+            <li>Open the group fares Google Sheet → <b>Extensions → Apps Script</b>.</li>
+            <li>Delete what is there, paste the script below, click <b>Save</b>.</li>
+            <li>Reload the sheet. Click <b>ZamraBooking → Update website now</b>; the first time Google asks for permission: <b>Allow</b>.</li>
+          </ol>
+          <span style={{ color: "#fbbf24" }}>This key is shown only now. Don&apos;t share the script outside your team.</span>
+          <textarea readOnly style={{ ...input, minHeight: 220, fontFamily: "monospace", fontSize: 12 }} value={script} onFocus={(e) => e.currentTarget.select()} />
+          <div><button type="button" style={ghost} onClick={async () => { await navigator.clipboard.writeText(script).catch(() => {}); setCopied(true); }}>{copied ? "Copied ✓" : "Copy script"}</button></div>
         </div>
       )}
     </div>

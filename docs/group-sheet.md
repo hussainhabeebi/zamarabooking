@@ -21,7 +21,7 @@ Code: `apps/api/src/lib/group-sheet.ts`, `lib/google-sheets.ts`, `lib/flight-sch
 2. **Airline schedule API.** Subscribe to AeroDataBox on RapidAPI, then add a **Secret** named `AERODATABOX_API_KEY` (optionally also `AERODATABOX_HOST`; the default is `aerodatabox.p.rapidapi.com`).
 3. **Admin → Manual fares → Group fares sheet → Settings.**
    1. Paste the link of the tab, including `gid=`.
-   2. Tick **Read the sheet every hour**, then Save.
+   2. Tick **Read the sheet every 15 minutes**, then Save.
    3. Click **Sync sheet now**.
    4. Group fares only show on the website while **Group fares on the website** is On.
 
@@ -77,8 +77,8 @@ Each row is looked up once, then again only when its flight number or times chan
 - **Publish column** (optional, header "Publish"): `Yes` puts the fare on the website and `No` takes it off on each sync, overruling Admin's Publish selected. Empty = Admin decides. Anything else is reported and the row is left out. Each change by the sheet is in the audit log (GROUP_FARES_PUBLISHED_BY_SHEET).
 - **Accept all / Keep mine for all**: when the same flight has exactly the same difference on several dates, one click decides all of them (rows whose route, date or airline changed are skipped).
 - Rows that can't be read are listed under "Rows not on the website / problems", with the reason.
-- Rows without a flight number or times wait for the flight check (up to 40 rows an hour, soonest
-  dates first). A row the airline schedule doesn't have (or with several flights that day and no time
+- Rows without a flight number or times wait for the flight check (up to 40 rows an hour in total,
+  shared by the 15-minute syncs, Sync sheet now and the sheet's button; soonest dates first). A row the airline schedule doesn't have (or with several flights that day and no time
   typed) stays off the website until the flight number is typed. When the schedule API refuses
   (plan limit, key), the check pauses until the next hour.
 - If a Zamra ID ends up on a row with another route, date or airline (rows sorted or pasted over
@@ -96,3 +96,16 @@ Each row is looked up once, then again only when its flight number or times chan
 
 - Run **Release - API + Admin from main** with `allowed_migrations=0009_group_sheet.sql` (new tables only).
 - Rollback: redeploy the previous API / Admin versions. Imported group fares stay; deactivate or unpublish them in Admin if needed. The tables can stay.
+
+## When the website follows the sheet
+
+- **Every 15 minutes** automatically (at :11, :26, :41 and :56 past the hour) while the sheet is switched on.
+- **Sync sheet now** in Admin: straight away.
+- **ZamraBooking → Update website now** inside the Google Sheet: straight away, and the result shows
+  in the sheet ("Website updated: 31 group fares on the website, 2 published…").
+  - Set up: Admin → Manual fares → Group fares sheet → Settings → **Make the script**. Paste it in the
+    sheet (Extensions → Apps Script), Save, reload the sheet; the first click asks Google for permission.
+  - The script calls `POST /api/group-fares/sheet-sync` with a private key. Only the key's SHA-256 is
+    stored; **Make a new script** replaces the key (the old script stops), **Switch the button off**
+    removes it. Each use is audited (`GROUP_SHEET_SYNCED_FROM_SHEET`).
+  - Clicks within a minute of the last sync show that sync's result instead of reading the sheet again.

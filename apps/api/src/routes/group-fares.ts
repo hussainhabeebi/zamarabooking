@@ -22,6 +22,8 @@ import { getManualSettings, manualFareToNormalized, inrConverter } from "../lib/
 import { groupFareOnSale, groupFarePaxProblem } from "../lib/group-fares.js";
 import { customerPrice } from "./book.js";
 import { optionalCustomerId } from "../lib/optional-customer.js";
+import { sheetButtonSync } from "../lib/group-sheet.js";
+import { audit } from "../lib/agent-program.js";
 import { isRequestOnlyFare, openGroupRequest, publicRequest, submitGroupRequest } from "../lib/group-requests.js";
 
 export const groupFareRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -197,4 +199,18 @@ groupFareRoutes.post("/requests/:id/submit", async (c) => {
   });
   if (!r.ok) return c.json({ error: r.error }, r.status, NO_STORE);
   return c.json({ ok: true, request: publicRequest(r.request), alreadySubmitted: r.alreadySubmitted }, 200, NO_STORE);
+});
+
+// POST /api/group-fares/sheet-sync  { key }  — the "ZamraBooking → Update website now" menu in the group fares
+// Google Sheet (Apps Script from Admin → Manual fares → Group fares sheet). Reads the sheet now, like Admin's Sync now.
+groupFareRoutes.post("/sheet-sync", async (c) => {
+  const body = await c.req.json().catch(() => null) as { key?: unknown } | null;
+  const key = typeof body?.key === "string" ? body.key.trim() : "";
+  const tenantId = c.get("tenantId");
+  const r = await sheetButtonSync(c.env, c.get("db"), tenantId, key);
+  if (r.result && r.status !== 401) {
+    c.executionCtx.waitUntil(audit(c.get("db"), { tenantId, userId: null, action: "GROUP_SHEET_SYNCED_FROM_SHEET", entity: "GroupSheetSettings", entityId: tenantId,
+      after: { ok: r.result.ok, imported: r.result.imported, at: r.result.at } }).catch(() => {}));
+  }
+  return c.json({ ok: r.ok, message: r.message }, r.status);
 });
