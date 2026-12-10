@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Zamra Travels">
+  <rect width="512" height="512" rx="85" fill="#0D4B96"/>
+  <!-- Swoosh + arrow mark -->
+  <circle cx="352" cy="166" r="40" fill="#FFFFFF"/>
+  <path d="M168 148 L156 170 C215 222 292 232 348 186 L360 176 C300 216 220 206 168 148 Z" fill="#66B8E8"/>
+  <path d="M140 196 L127 218 C200 276 300 280 356 196 L346 190 C290 250 205 250 140 196 Z" fill="#66B8E8"/>
+  <path d="M338 172 L372 150 L364 192 L356 180 Z" fill="#66B8E8"/>
+  <!-- Wordmark -->
+  <text x="256" y="335" text-anchor="middle" font-family="Poppins, Montserrat, Arial Black, sans-serif"
+        font-size="120" font-weight="900" fill="#FFFFFF" letter-spacing="-3">zamra</text>
+  <text x="256" y="390" text-anchor="middle" font-family="Poppins, Montserrat, Arial, sans-serif"
+        font-size="38" font-weight="500" fill="#FFFFFF" letter-spacing="14">TRAVELS</text>
+</svg>

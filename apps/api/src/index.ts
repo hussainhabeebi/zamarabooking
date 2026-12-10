@@ -48,6 +48,8 @@ import { runWhatsAppReminders } from "./lib/whatsapp-automation.js";
 import { createDb } from "@zamrabooking/db";
 import { analyticsRoutes, trackBooking, trackSearch } from "./routes/analytics.js";
 import { visaRoutes } from "./routes/visa.js";
+import { b2fRoutes } from "./routes/b2f.js";
+import { runB2fAutomation } from "./lib/b2f.js";
 import { purgeAnalytics } from "./lib/search-analytics.js";
 import { purgeFareHistory } from "./lib/fare-history.js";
 
@@ -60,7 +62,10 @@ export { TenantRateLimiter };
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use("*", logger());
-app.use("*", secureHeaders());
+// ZAMRA B2F poster images are shown on b2f.zamrabooking.com and shared, so they may be loaded cross-origin.
+const defaultSecureHeaders = secureHeaders();
+const publicImageHeaders = secureHeaders({ crossOriginResourcePolicy: "cross-origin" });
+app.use("*", (c, next) => (c.req.path.startsWith("/api/b2f/public/posters/") ? publicImageHeaders(c, next) : defaultSecureHeaders(c, next)));
 app.use("*", cors({origin:(origin)=>origin,credentials:true,allowMethods:["GET","POST","PUT","PATCH","DELETE","OPTIONS"],allowHeaders:["Content-Type","Authorization","X-Tenant-ID","X-API-Key","x-tenant-slug","X-Session-ID","X-Channel","X-ZAMRA-INTEGRATION-KEY","X-Checkout-Token","X-Trip-Token","X-FP-Agent"],exposeHeaders:["Content-Disposition","X-Search-Event-Id"]}));
 app.get("/health",(c)=>c.json({status:"ok",env:c.env.ENVIRONMENT,worker:"zamra-api",timestamp:new Date().toISOString()}));
 app.use("*", resolveTenant);
@@ -85,7 +90,9 @@ app.route("/api/agent-public",   agentPublicRoutes);
 app.route("/api/duffel-sandbox", duffelSandboxRoutes);
 app.route("/api/book",           bookDirectRoutes);
 app.route("/api/analytics",      analyticsRoutes);
-app.route("/api/visa",           visaRoutes);   // public: price list, apply with documents, status (docs/visa.md)
+app.route("/api/visa",           visaRoutes);
+// ZAMRA B2F (docs/b2f.md): public + freelancer routes; the freelancer token (scope "b2f") is checked inside.
+app.route("/api/b2f",            b2fRoutes as never);   // public: price list, apply with documents, status (docs/visa.md)
 app.route("/api/integrations",   integrationRoutes);
 app.route("/api/partner/v1",    partnerRoutes);
 // Guest "find my booking" — authorised by a short-lived signed trip token.
@@ -195,6 +202,10 @@ export default {
       ctx.waitUntil(runLeadRules(env, createDb(env.DB) as never)
         .then((r) => console.info("[crm] lead rules", JSON.stringify(r)))
         .catch((err) => console.error("[crm] lead rules", err)));
+      // ZAMRA B2F: class / assignment / quote / follow-up reminders and the Monday performance report.
+      ctx.waitUntil(runB2fAutomation(env, createDb(env.DB))
+        .then((r) => console.info("[b2f] automation", JSON.stringify(r)))
+        .catch((err) => console.error("[b2f] automation", err)));
       // Akbar bookings paid on Akbar but still without a PNR or ticket numbers: read-only status check.
       ctx.waitUntil(runAkbarAutoChecks(env, createDb(env.DB))
         .then((r) => console.info("[akbar-auto-check]", JSON.stringify(r)))

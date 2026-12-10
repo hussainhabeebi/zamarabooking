@@ -18,6 +18,7 @@ const ROLE_PRESETS: { label: string; sections: string[] }[] = [
   { label: "Booking staff", sections: ["bookings", "support", "visa"] },
   { label: "Marketing staff", sections: ["analytics"] },
   { label: "Accounts staff", sections: ["finance", "wallet_recharges", "customer_wallets"] },
+  { label: "B2F coordinator", sections: ["b2f"] },
 ];
 function Presets({ onPick }: { onPick: (sections: string[]) => void }) {
   return (

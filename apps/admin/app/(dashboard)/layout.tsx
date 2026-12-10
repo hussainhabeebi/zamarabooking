@@ -15,6 +15,19 @@ const NAV_GROUPS: { title: string; items: { href: string; label: string; icon: s
     { href: "/support",      label: "Support",       icon: "🛟" },
     { href: "/visa",         label: "Visa",          icon: "🛂" },
   ] },
+  { title: "ZAMRA B2F", items: [
+    { href: "/b2f",               label: "B2F dashboard",       icon: "🎓" },
+    { href: "/b2f/freelancers",   label: "Freelancers & ranking", icon: "🧑‍🎓" },
+    { href: "/b2f/courses",       label: "Courses & classes",   icon: "📚" },
+    { href: "/b2f/payments",      label: "Payment verification", icon: "🧾" },
+    { href: "/b2f/bookings",      label: "B2F booking requests", icon: "🎫" },
+    { href: "/b2f/customers",     label: "B2F customers",       icon: "🗂️" },
+    { href: "/b2f/marketing",     label: "Posters & marketing", icon: "🖼️" },
+    { href: "/b2f/mentors",       label: "Mentors",             icon: "🧑‍🏫" },
+    { href: "/b2f/notifications", label: "B2F notifications",   icon: "📣" },
+    { href: "/b2f/reports",       label: "B2F reports",         icon: "📈" },
+    { href: "/b2f/settings",      label: "B2F website & enquiries", icon: "🌐" },
+  ] },
   { title: "Reports", items: [
     { href: "/analytics",    label: "Analytics",     icon: "📈" },
     { href: "/finance",      label: "Finance",       icon: "💰" },
@@ -51,7 +64,9 @@ const SECTION_OF: Record<string, string> = {
   "/agents": "agents", "/leadvyne-agencies": "agents",
   "/agent-requests": "agent_requests", "/wallet-recharges": "wallet_recharges",
   "/customer-wallets": "customer_wallets", "/support": "support", "/finance": "finance", "/supplier-logs": "logs",
-  "/manual-fares": "manual_fares", "/analytics": "analytics", "/visa": "visa", "/customers": "customers", "/leads": "customers",
+  "/manual-fares": "manual_fares", "/analytics": "analytics", "/visa": "visa",
+  "/b2f": "b2f", "/b2f/freelancers": "b2f", "/b2f/courses": "b2f", "/b2f/payments": "b2f", "/b2f/bookings": "b2f", "/b2f/customers": "b2f",
+  "/b2f/marketing": "b2f", "/b2f/mentors": "b2f", "/b2f/notifications": "b2f", "/b2f/reports": "b2f", "/b2f/settings": "b2f", "/customers": "customers", "/leads": "customers",
 };
 type AdminMe = { user: { name: string | null; email: string | null }; role: string; roleLabel: string; fullAccess: boolean; sections: string[]; canManageUsers: boolean };
 
@@ -87,6 +102,7 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
   }
 
   function isActive(href: string) {
+    if (href === "/b2f") return pathname === href;   // the B2F pages each have their own menu item
     return pathname === href || pathname.startsWith(href + "/");
   }
 
