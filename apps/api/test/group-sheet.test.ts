@@ -341,12 +341,21 @@ test("infant fare setting, Child / Infant Fare columns, airline names, bulk publ
   await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: NOW });
   const [f] = await fares();
   assert.deepEqual([f.airline_name, Number(f.child_fare), Number(f.infant_fare), f.seats_available, f.title], ["Saudia", 38000, 4500, 20, "Saudia group fare CCJ → JED"]);
-  // Without the column values: child price stays as set in Admin, infant from the setting (10 %).
+  // Without the column values: a child pays the adult fare (a child price set earlier, here in Admin, is
+  // cleared), infant from the setting (10 %).
   s.table[1][11] = ""; s.table[1][12] = "";   // column 13 is the Zamra ID
   await pg.query(`UPDATE manual_fares SET child_fare = '39000' WHERE id = $1`, [f.id]);
   await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: NOW });
   const [g] = await fares();
-  assert.deepEqual([Number(g.child_fare), Number(g.infant_fare)], [39000, 4090]);
+  assert.deepEqual([g.child_fare, Number(g.infant_fare)], [null, 4090]);
+  // Child Fare column deleted from the sheet altogether (with others the system doesn't read): same.
+  await pg.query(`UPDATE manual_fares SET child_fare = '38000' WHERE id = $1`, [f.id]);
+  const noChild = sheetRows();
+  noChild[0] = [...HEADER, "Cabin Class", "Infant Fare"];
+  noChild[1] = [...noChild[1], "Economy", "4500"];
+  await syncGroupSheet(env, db, T, { sheets: fakeSheet(noChild).sheets, schedule: null, now: NOW });
+  const [h] = await fares();
+  assert.deepEqual([h.id, h.child_fare, Number(h.infant_fare)], [f.id, null, 4500]);
 
   // Bulk publish / unpublish: group fares only, audited once.
   const app = new Hono<any>().use("*", async (c, next) => { c.set("db", db); c.set("tenantId", T); c.set("userRole", "TENANT_ADMIN"); c.set("userId", null); await next(); })
