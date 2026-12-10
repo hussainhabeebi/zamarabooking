@@ -37,7 +37,7 @@ export interface GroupSheetSyncResult {
   published?: number; unpublished?: number;   // changed by the sheet's "Publish" column
 }
 export interface GroupSheetSettings {
-  enabled: boolean;       // read the sheet every hour
+  enabled: boolean;       // read the sheet every 15 minutes
   sheetUrl: string;       // Google Sheets link (with the tab's gid)
   autoPublish: boolean;   // new rows go on the website straight away (else staff publish them)
   flightCheck: boolean;   // check / fill flight numbers and times with the schedule API
@@ -224,7 +224,7 @@ export interface SyncDeps { sheets?: SheetsLike; schedule?: ScheduleClient | nul
 
 const RECHECK_DAYS = 7;          // a row already checked is checked again after a week
 const LOOKAHEAD_DAYS = 330;      // schedules further ahead are not reliable
-const MAX_LOOKUPS = 40;          // schedule API calls per sync (cost); the rest wait for the next hour
+const MAX_LOOKUPS = 40;          // schedule API calls per hour (cost), shared by all syncs in that hour; the rest wait
 
 function clients(env: Env, deps: SyncDeps) {
   const sa = parseServiceAccount(env.GOOGLE_SERVICE_ACCOUNT_JSON);
@@ -331,6 +331,11 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
   const apiOf = new Map<string, ScheduledFlight>();
   if (settings.flightCheck && schedule) {
     let lookups = 0;
+    // Syncs run every 15 minutes and on demand (Admin "Sync now", the sheet's "Update website" button), so the
+    // lookups are counted per hour: the paid schedule API is never asked more than MAX_LOOKUPS times an hour.
+    const budgetKey = `group_sheet_lookups:${tenantId}:${now.toISOString().slice(0, 13)}`;
+    const usedThisHour = deps.maxLookups !== undefined ? 0 : Number(await env.TENANT_CACHE_KV.get(budgetKey).catch(() => null) ?? 0) || 0;
+    const lookupLimit = deps.maxLookups ?? Math.max(0, MAX_LOOKUPS - usedThisHour);
     for (const r of [...rows].sort((a, b) => a.date.localeCompare(b.date))) {   // soonest departures first
       if (r.date < today || r.date > lastDay) continue;
       const g = saved.get(r.key);
@@ -338,7 +343,7 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
       if (g?.keptSignature === sig) continue;   // staff chose "Keep mine" for exactly these values
       const due = !g?.checkedAt || g.checkedSignature !== sig || now.getTime() - new Date(g.checkedAt).getTime() > RECHECK_DAYS * 86_400_000;
       if (!due) continue;
-      if (lookups >= (deps.maxLookups ?? MAX_LOOKUPS)) break;
+      if (lookups >= lookupLimit) break;
       lookups++;
       let api: ScheduledFlight | null;
       try {
@@ -388,6 +393,9 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
         checkNote: mismatch ? "Typed value differs from the airline schedule: see Flight checks" : null,
         checkedSignature: signature(r), checkedAt: now,
       });
+    }
+    if (lookups && deps.maxLookups === undefined) {
+      await env.TENANT_CACHE_KV.put(budgetKey, String(usedThisHour + lookups), { expirationTtl: 7200 }).catch(() => {});
     }
     try {
       await sheets.writeCells(ref.spreadsheetId, title, ref.gid, fills);
@@ -459,7 +467,7 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
   const incompleteCount = incomplete.waiting + incomplete.notFound + incomplete.tooFar + incomplete.noCheck;
   if (incompleteCount) {
     const parts = [
-      incomplete.waiting && `${incomplete.waiting} waiting for the flight check (up to ${deps.maxLookups ?? MAX_LOOKUPS} rows an hour, soonest dates first)`,
+      incomplete.waiting && `${incomplete.waiting} waiting for the flight check (up to ${MAX_LOOKUPS} rows an hour, soonest dates first)`,
       incomplete.notFound && `${incomplete.notFound} not found in the airline schedule`,
       incomplete.tooFar && `${incomplete.tooFar} too far ahead to check`,
       incomplete.noCheck && `${incomplete.noCheck} with the flight check off`,
@@ -485,6 +493,62 @@ async function saveRowState(db: Db, tenantId: string, rowKey: string, existing: 
   const at = new Date();
   await db.insert(groupSheetRows).values({ id: existing?.id ?? crypto.randomUUID(), tenantId, rowKey, ...set, updatedAt: at })
     .onConflictDoUpdate({ target: [groupSheetRows.tenantId, groupSheetRows.rowKey], set: { ...set, updatedAt: at } });
+}
+
+// ── "Update website" button in the Google Sheet (Apps Script → POST /api/group-fares/sheet-sync) ─────────
+// The key is shown once in Admin (inside the script to paste); only its SHA-256 is kept. Kept apart from the
+// settings, which every sync rewrites.
+const syncKeyKey = (tenantId: string) => `admin_settings:${tenantId}:group_sheet_button`;
+const sha256 = async (v: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))]
+  .map((b) => b.toString(16).padStart(2, "0")).join("");
+const SHEET_BUTTON_MIN_GAP_MS = 60_000;   // clicks within a minute of the last sync get that sync's result
+
+export async function createSheetButtonKey(env: Pick<Env, "TENANT_CACHE_KV">, tenantId: string, now = new Date()) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const key = "zgs_" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await env.TENANT_CACHE_KV.put(syncKeyKey(tenantId), JSON.stringify({ hash: await sha256(key), createdAt: now.toISOString() }));
+  return { key, createdAt: now.toISOString() };
+}
+export async function sheetButtonInfo(env: Pick<Env, "TENANT_CACHE_KV">, tenantId: string): Promise<{ createdAt: string } | null> {
+  const v = await env.TENANT_CACHE_KV.get(syncKeyKey(tenantId), "json").catch(() => null) as { hash?: string; createdAt?: string } | null;
+  return v?.hash ? { createdAt: v.createdAt ?? "" } : null;
+}
+export const removeSheetButtonKey = (env: Pick<Env, "TENANT_CACHE_KV">, tenantId: string) => env.TENANT_CACHE_KV.delete(syncKeyKey(tenantId));
+
+async function sheetButtonKeyOk(env: Pick<Env, "TENANT_CACHE_KV">, tenantId: string, key: string) {
+  const v = await env.TENANT_CACHE_KV.get(syncKeyKey(tenantId), "json").catch(() => null) as { hash?: string } | null;
+  if (!v?.hash || !/^zgs_[A-Za-z0-9_-]{40,60}$/.test(key)) return false;
+  const h = await sha256(key);
+  let diff = h.length ^ v.hash.length;
+  for (let i = 0; i < h.length; i++) diff |= h.charCodeAt(i) ^ (v.hash.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+/** One line for the sheet's pop-up. */
+export function sheetSyncMessage(r: GroupSheetSyncResult): string {
+  if (!r.ok) return `Website not updated: ${r.errors[0] ?? "the sheet could not be read"}`;
+  const parts = [
+    `${r.imported} group fare${r.imported === 1 ? "" : "s"} on the website`,
+    r.published ? `${r.published} published` : "", r.unpublished ? `${r.unpublished} unpublished` : "",
+    r.deactivated ? `${r.deactivated} removed` : "", r.filled ? `${r.filled} flight details filled in red` : "",
+    r.mismatches ? `${r.mismatches} flight check${r.mismatches === 1 ? "" : "s"} for staff` : "",
+    r.skipped ? `${r.skipped} rows not on the website (see Admin)` : "",
+  ].filter(Boolean);
+  return `Website updated: ${parts.join(", ")}.`;
+}
+
+export async function sheetButtonSync(env: Env, db: Db, tenantId: string, key: string, deps: SyncDeps = {}):
+  Promise<{ status: 200 | 401 | 409 | 422; ok: boolean; message: string; result?: GroupSheetSyncResult }> {
+  if (!(await sheetButtonKeyOk(env, tenantId, key))) return { status: 401, ok: false, message: "This button's key is not valid any more. Ask ZamraBooking for the new script (Admin → Manual fares → Group fares sheet)." };
+  const settings = await getGroupSheetSettings(env, tenantId);
+  if (!settings.enabled || !settings.sheetUrl) return { status: 409, ok: false, message: "The group fares sheet is switched off in Admin (Manual fares → Group fares sheet)." };
+  const now = deps.now ?? new Date();
+  const last = settings.lastSync;
+  if (last && now.getTime() - new Date(last.at).getTime() < SHEET_BUTTON_MIN_GAP_MS) {
+    return { status: 200, ok: last.ok, message: `Updated a moment ago. ${sheetSyncMessage(last)}`, result: last };
+  }
+  const result = await syncGroupSheet(env, db, tenantId, deps);
+  return { status: result.ok ? 200 : 422, ok: result.ok, message: sheetSyncMessage(result), result };
 }
 
 /** Cron: every tenant with the group fares sheet switched on. */

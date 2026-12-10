@@ -20,7 +20,7 @@ import { groupFareHasBookings, groupSeatStats, validateGroupFareFields } from ".
 import { audit } from "../../lib/agent-program.js";
 import { normalizeWaPhone } from "../../lib/whatsapp-cloud.js";
 import {
-  decideFlightCheck, getGroupSheetSettings, groupSheetStatus, listFlightChecks, saveGroupSheetSettings, serviceAccountEmail, syncGroupSheet,
+  createSheetButtonKey, decideFlightCheck, getGroupSheetSettings, removeSheetButtonKey, sheetButtonInfo, groupSheetStatus, listFlightChecks, saveGroupSheetSettings, serviceAccountEmail, syncGroupSheet,
 } from "../../lib/group-sheet.js";
 import { sheetRef } from "../../lib/google-sheets.js";
 
@@ -259,11 +259,12 @@ flightSourcesAdminRoutes.put("/manual", zValidator("json", z.object({
 
 flightSourcesAdminRoutes.get("/group-sheet", async (c) => {
   const tenantId = c.get("tenantId");
-  const [settings, checks] = await Promise.all([
+  const [settings, checks, sheetButton] = await Promise.all([
     getGroupSheetSettings(c.env, tenantId),
     listFlightChecks(c.get("db"), tenantId).catch(() => []),
+    sheetButtonInfo(c.env, tenantId),
   ]);
-  return c.json({ settings, serviceAccountEmail: serviceAccountEmail(c.env), flightApiConfigured: !!c.env.AERODATABOX_API_KEY, checks });
+  return c.json({ settings, serviceAccountEmail: serviceAccountEmail(c.env), flightApiConfigured: !!c.env.AERODATABOX_API_KEY, checks, sheetButton });
 });
 
 flightSourcesAdminRoutes.put("/group-sheet", zValidator("json", z.object({
@@ -286,6 +287,22 @@ flightSourcesAdminRoutes.put("/group-sheet", zValidator("json", z.object({
   await saveGroupSheetSettings(c.env, tenantId, { ...saved, ...body });
   await audit(c.get("db"), { tenantId, userId: c.get("userId"), action: "GROUP_SHEET_SETTINGS_SAVED", entity: "GroupSheetSettings", entityId: tenantId,
     before: { ...saved, lastSync: undefined }, after: body });
+  return c.json({ ok: true });
+});
+
+// "Update website" button in the Google Sheet: a new key (shown once, inside the script) replaces the old one.
+flightSourcesAdminRoutes.post("/group-sheet/button", async (c) => {
+  fullAdminOnly(c.get("userRole"));
+  const tenantId = c.get("tenantId");
+  const r = await createSheetButtonKey(c.env, tenantId);
+  await audit(c.get("db"), { tenantId, userId: c.get("userId"), action: "GROUP_SHEET_BUTTON_KEY_CREATED", entity: "GroupSheetSettings", entityId: tenantId, after: { createdAt: r.createdAt } });
+  return c.json(r);
+});
+flightSourcesAdminRoutes.delete("/group-sheet/button", async (c) => {
+  fullAdminOnly(c.get("userRole"));
+  const tenantId = c.get("tenantId");
+  await removeSheetButtonKey(c.env, tenantId);
+  await audit(c.get("db"), { tenantId, userId: c.get("userId"), action: "GROUP_SHEET_BUTTON_KEY_REMOVED", entity: "GroupSheetSettings", entityId: tenantId });
   return c.json({ ok: true });
 });
 

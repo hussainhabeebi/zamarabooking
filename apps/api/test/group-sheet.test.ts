@@ -4,10 +4,11 @@ import test, { before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { createTestDb, type TestSql } from "./fixtures/d1-sqlite.js";
-import { decideFlightCheck, listFlightChecks, mapColumns, readRow, saveGroupSheetSettings, sheetDate, syncGroupSheet, type SheetsLike } from "../src/lib/group-sheet.js";
+import { createSheetButtonKey, decideFlightCheck, listFlightChecks, mapColumns, sheetButtonSync, readRow, saveGroupSheetSettings, sheetDate, syncGroupSheet, type SheetsLike } from "../src/lib/group-sheet.js";
 import { findScheduledFlight, readFlight, type ScheduleClient, type ScheduledFlight } from "../src/lib/flight-schedule.js";
 import { columnLetter, sheetRef } from "../src/lib/google-sheets.js";
 import { flightSourcesAdminRoutes } from "../src/routes/admin/flight-sources.js";
+import { groupFareRoutes } from "../src/routes/group-fares.js";
 
 const T = "gs-tenant";
 let db: any, pg: TestSql, env: any;
@@ -503,4 +504,65 @@ test("Publish column: Yes / No in the sheet publishes or unpublishes on each syn
   s.table[1][11] = "maybe";
   r = await syncGroupSheet(env, db, T, { sheets: s.sheets, schedule: null, now: new Date(NOW.getTime() + 7_200_000) });
   assert.ok(r.errors.some((e) => /Row 2: publish "maybe" must be Yes or No/.test(e)));
+});
+
+test("flight check budget: at most 40 schedule lookups an hour, shared by every sync in that hour", async () => {
+  const sch = fakeSchedule(SCHEDULE);
+  const hourKey = `group_sheet_lookups:${T}:${NOW.toISOString().slice(0, 13)}`;
+  await env.TENANT_CACHE_KV.put(hourKey, "39");            // earlier syncs this hour used 39
+  await syncGroupSheet(env, db, T, { sheets: fakeSheet(sheetRows()).sheets, schedule: sch.api, now: NOW });
+  assert.equal(await env.TENANT_CACHE_KV.get(hourKey), "40");
+  const checked = (await pg.query<any>(`SELECT count(*) AS n FROM group_sheet_rows WHERE checked_at IS NOT NULL`)).rows[0].n;
+  assert.equal(Number(checked), 1);
+  const calls = sch.calls.length;
+  await syncGroupSheet(env, db, T, { sheets: fakeSheet(sheetRows()).sheets, schedule: sch.api, now: new Date(NOW.getTime() + 15 * 60_000) });
+  assert.equal(sch.calls.length, calls);                   // budget used up: nothing more this hour
+  await syncGroupSheet(env, db, T, { sheets: fakeSheet(sheetRows()).sheets, schedule: sch.api, now: new Date(NOW.getTime() + 60 * 60_000) });
+  assert.ok(sch.calls.length > calls);                     // next hour: lookups again
+});
+
+test("sheet button: right key syncs and answers in one line; wrong key refused; repeat clicks within a minute reuse the result", async () => {
+  const s = fakeSheet(sheetRows());
+  const deps = { sheets: s.sheets, schedule: null, now: NOW };
+  assert.equal((await sheetButtonSync(env as any, db, T, "zgs_nokey", deps)).status, 401);     // no key made yet
+  const { key } = await createSheetButtonKey(env, T, NOW);
+  assert.match(key, /^zgs_[A-Za-z0-9_-]{43}$/);
+  assert.ok(!JSON.stringify([...(env.TENANT_CACHE_KV as any).store.values()]).includes(key));   // only the hash is kept
+  assert.equal((await sheetButtonSync(env as any, db, T, key.slice(0, -1) + (key.endsWith("A") ? "B" : "A"), deps)).status, 401);
+  const r = await sheetButtonSync(env as any, db, T, key, deps);
+  assert.equal(r.status, 200); assert.equal(r.ok, true);
+  assert.match(r.message, /^Website updated: \d+ group fares? on the website/);
+  const imported = (await fares()).length;
+  assert.ok(imported > 0);
+  const again = await sheetButtonSync(env as any, db, T, key, { ...deps, sheets: undefined as any, now: new Date(NOW.getTime() + 30_000) });
+  assert.match(again.message, /^Updated a moment ago\. Website updated/);
+  // A new key replaces the old one.
+  const { key: key2 } = await createSheetButtonKey(env, T, NOW);
+  assert.equal((await sheetButtonSync(env as any, db, T, key, { ...deps, now: new Date(NOW.getTime() + 120_000) })).status, 401);
+  assert.equal((await sheetButtonSync(env as any, db, T, key2, { ...deps, now: new Date(NOW.getTime() + 120_000) })).status, 200);
+  // Sheet switched off in Admin.
+  await saveGroupSheetSettings(env, T, { enabled: false, sheetUrl: LINK, autoPublish: false, flightCheck: true, defaultSeats: 0 });
+  assert.equal((await sheetButtonSync(env as any, db, T, key2, deps)).status, 409);
+});
+
+test("sheet button routes: Admin makes / removes the key (audited, never shown again); the public route refuses a wrong key", async () => {
+  const admin = new Hono<any>().use("*", async (c, next) => { c.set("db", db); c.set("tenantId", T); c.set("userRole", "TENANT_ADMIN"); c.set("userId", null); await next(); })
+    .route("/fs", flightSourcesAdminRoutes);
+  const made = await (await admin.request("/fs/group-sheet/button", { method: "POST" }, env)).json() as any;
+  assert.match(made.key, /^zgs_/);
+  const got = await (await admin.request("/fs/group-sheet", {}, env)).json() as any;
+  assert.ok(got.sheetButton?.createdAt);
+  assert.ok(!JSON.stringify(got).includes(made.key) && !JSON.stringify(got).includes("hash"));
+  const pub = new Hono<any>().use("*", async (c, next) => { c.set("db", db); c.set("tenantId", T); await next(); }).route("/gf", groupFareRoutes);
+  const bad = await pub.request("/gf/sheet-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "zgs_wrong" }) }, env);
+  assert.equal(bad.status, 401);
+  assert.match(((await bad.json()) as any).message, /not valid/);
+  assert.equal((await admin.request("/fs/group-sheet/button", { method: "DELETE" }, env)).status, 200);
+  assert.equal(((await (await admin.request("/fs/group-sheet", {}, env)).json()) as any).sheetButton, null);
+  const actions = (await pg.query<any>(`SELECT action FROM audit_logs ORDER BY created_at`)).rows.map((r: any) => r.action);
+  assert.deepEqual(actions.filter((a: string) => a.startsWith("GROUP_SHEET_BUTTON")), ["GROUP_SHEET_BUTTON_KEY_CREATED", "GROUP_SHEET_BUTTON_KEY_REMOVED"]);
+  // The staff role can't make keys.
+  const staff = new Hono<any>().use("*", async (c, next) => { c.set("db", db); c.set("tenantId", T); c.set("userRole", "STAFF"); c.set("userId", null); await next(); })
+    .route("/fs", flightSourcesAdminRoutes);
+  assert.notEqual((await staff.request("/fs/group-sheet/button", { method: "POST" }, env)).status, 200);
 });
