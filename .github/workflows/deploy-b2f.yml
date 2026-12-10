@@ -49,7 +49,7 @@ jobs:
           const config = JSON.parse(raw);
           if (config.name !== 'zamra-b2f' || config.main !== '.open-next/worker.js') throw new Error('Unexpected B2F Worker target');
           const hosts = (config.routes ?? []).map((r) => r.pattern).sort().join(',');
-          if (hosts !== 'b2f.zamrabooking.com' && hosts !== 'b2f.zamrabooking.com,b2fzamratravels.com' && hosts !== 'b2f.zamrabooking.com,b2fzamratravels.com,www.b2fzamratravels.com') {
+          if (hosts !== 'b2f.zamrabooking.com') {
             throw new Error(`Unexpected B2F routes: ${hosts}`);
           }
           const bindings = ['d1_databases', 'kv_namespaces', 'r2_buckets', 'queues', 'services', 'hyperdrive', 'durable_objects', 'migrations', 'env'];

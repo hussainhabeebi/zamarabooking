@@ -51,7 +51,7 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
           <div>
             <b>{s?.siteName ?? "ZAMRA B2F"}</b>
             <p style={{ marginTop: 8 }}>{s?.tagline ?? "Learn flight ticketing. Start your own freelance ticketing business."}</p>
-            <p className="tiny">An initiative of ZAMRA TRAVELS · b2fzamratravels.com</p>
+            <p className="tiny">An initiative of ZAMRA TRAVELS · b2f.zamrabooking.com</p>
           </div>
           <div>
             <b>Explore</b>

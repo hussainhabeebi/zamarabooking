@@ -2,8 +2,8 @@
 
 ZAMRA B2F (by ZAMRA TRAVELS) is where people learn flight ticketing and run a freelance ticketing
 business: training, ticketing support from the ZAMRA desk, customer/booking management and
-business-growth material. It lives at **b2f.zamrabooking.com** (`apps/b2f`, Worker `zamra-b2f`);
-`b2fzamratravels.com` can point at the same site (see "Domains").
+business-growth material. It lives at **b2f.zamrabooking.com** (`apps/b2f`, Worker `zamra-b2f`) — the
+subdomain is its only address.
 
 Freelancers have their **own login** (mobile / email / Freelancer ID + password). It is separate
 from website customers, agents (portal) and admin users: a freelancer token opens only `/api/b2f/*`.
@@ -109,11 +109,9 @@ be shared; everything else needs a freelancer or admin token.
    payment instructions, staff WhatsApp numbers and email, whether new registrations need approval.
 5. Add mentors, then courses (publish them), classes and materials.
 
-### Domains
-`b2f.zamrabooking.com` is set in `apps/b2f/wrangler.jsonc`. To also serve **b2fzamratravels.com**, add
-that domain to the same Cloudflare account, then add
-`{ "pattern": "b2fzamratravels.com", "custom_domain": true }` (and `www.` if wanted) to the routes and
-run the B2F workflow again (the workflow accepts exactly these hosts).
+### Domain
+The site is served only on `https://b2f.zamrabooking.com` (`apps/b2f/wrangler.jsonc`); the deploy
+workflow refuses any other host.
 
 ## Local development
 

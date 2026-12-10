@@ -7,8 +7,7 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
-  // ZAMRA B2F website + freelancer dashboard (docs/b2f.md). b2fzamratravels.com can be added as a second
-  // custom domain once that domain is on this Cloudflare account.
+  // ZAMRA B2F website + freelancer dashboard (docs/b2f.md). Served only on b2f.zamrabooking.com.
   "routes": [
     { "pattern": "b2f.zamrabooking.com", "custom_domain": true }
   ]
