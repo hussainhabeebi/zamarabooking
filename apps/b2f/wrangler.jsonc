@@ -1,0 +1,14 @@
+{
+  "name": "zamra-b2f",
+  "compatibility_date": "2024-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "main": ".open-next/worker.js",
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  // ZAMRA B2F website + freelancer dashboard (docs/b2f.md). Served only on b2f.zamrabooking.com.
+  "routes": [
+    { "pattern": "b2f.zamrabooking.com", "custom_domain": true }
+  ]
+}

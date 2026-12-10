@@ -62,6 +62,8 @@ async function verifyJWT(c: Parameters<MiddlewareHandler>[0], token: string, nex
 
     // Checkout social identities can access only their saved traveller profile.
     // They must not inherit the broader agent routes accepted by legacy tokens.
+    // ZAMRA B2F freelancer tokens open only /api/b2f/* (checked there by lib/b2f.ts).
+    if (payload.scope === "b2f") throw new HTTPException(403, { message: "Freelancer token cannot access this operation" });
     if (payload.scope === "customer-profile" && !c.req.path.startsWith("/api/profile/")) {
       throw new HTTPException(403, { message: "Customer token cannot access this operation" });
     }
