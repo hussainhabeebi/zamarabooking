@@ -237,7 +237,7 @@ function FaresTab() {
       {form && (
         <form onSubmit={save} style={{ ...card, marginBottom: 16 }}>
           <h2 style={{ fontSize: 15, color: "#f1f5f9", margin: "0 0 12px" }}>{editing ? `Edit ${editing.flightNumber} on ${editing.travelDate}` : "Add a fare"}</h2>
-          {editing?.source === "GROUP_SHEET" && <div style={{ ...errBox, borderColor: "#a16207", color: "#fde047", background: "rgba(234,179,8,.08)" }}>This group fare comes from the group fares sheet: price, flight, times, seats, baggage and the booking deadline are taken from the sheet. Here you set Published, title, description, traveller limits and child / infant fares.</div>}
+          {editing?.source === "GROUP_SHEET" && <div style={{ ...errBox, borderColor: "#a16207", color: "#fde047", background: "rgba(234,179,8,.08)" }}>This group fare comes from the group fares sheet: price, flight, times, seats, baggage and the booking deadline are taken from the sheet. Here you set Published, title, description and traveller limits. Children pay the adult fare (unless the sheet has a “Child Fare” value); the infant fare comes from the sheet or the infant settings — changes to those two here are replaced on the next sheet update.</div>}
           {editing?.source === "SHEET" && <div style={{ ...errBox, borderColor: "#a16207", color: "#fde047", background: "rgba(234,179,8,.08)" }}>This fare came from the Google Sheet — the next sync will overwrite changes made here.</div>}
           <div style={grid}>
             <label style={lbl}>Date *<input type="date" required value={String(form.date)} onChange={(e) => set("date", e.target.value)} style={input} /></label>

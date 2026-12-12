@@ -433,7 +433,9 @@ export async function syncGroupSheet(env: Env, db: Db, tenantId: string, deps: S
       adultFare: String(r.price), currency: r.currency, checkedBaggage: r.checkedBaggage, cabinBaggage: r.cabinBaggage,
       saleEndsAt: r.saleEndsAt, isActive: true, updatedAt: now,
       infantFare: (() => { const v = infantFareFor(r.price, r.infantFare, settings, r); return v === null ? null : String(v); })(),
-      ...(r.childFare !== null ? { childFare: String(r.childFare) } : {}),   // else the child price set in Admin stays
+      // A child pays the adult fare unless the row has a "Child Fare" value (the client's rule); a child price
+      // saved earlier (from an old Child Fare column or Admin) is cleared on the next sync.
+      childFare: r.childFare !== null ? String(r.childFare) : null,
     };
     const sheetSeats = r.seats ?? settings.defaultSeats;
     const [existing] = g?.manualFareId

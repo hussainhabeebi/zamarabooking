@@ -39,7 +39,7 @@ Columns are found by their header name; their order doesn't matter.
 | Departure Date | `2026-12-06`, `06/12/2026`, `6-Dec-2026` or `Dec 6, 2026` |
 | Departure Time / Arrival Time | `09:55`, local times. If empty, filled from the schedule |
 | Group Fare Price | Per adult |
-| Child Fare / Infant Fare (optional) | Used when present. With no Child Fare, the child price set in Admin is kept (empty = adult price). With no Infant Fare, the **Infant fare** setting applies: Free, a fixed amount, or a % of the adult fare |
+| Child Fare / Infant Fare (optional) | Used when present. With no Child Fare value, **a child pays the adult fare** (a child price set earlier is cleared on the next sync). With no Infant Fare, the **Infant fare** setting applies: Free, a fixed amount, or a % of the adult fare |
 | Currency | INR when empty |
 | Available Seats | See Seats |
 | Booking Deadline | A date, or a date and time. The sale ends then (India time; end of the day when there's no time) |
@@ -70,7 +70,8 @@ Each row is looked up once, then again only when its flight number or times chan
 - New rows are **not published** unless **Publish new rows straight away** is ticked. Staff check them and tick Published.
 - **Publish many at once:** tick fares in the table, or **Select all group fares shown** after filtering (Source: Group fares sheet, dates, route), then **Publish selected** or **Unpublish selected**. Only group fares are changed, and one audit entry records the fares.
 - **From the sheet on every sync:** price, currency, flight, times, baggage and the booking deadline.
-- **Set in Admin and kept:** Published, title, description, min / max travellers, child fare (unless the sheet has a Child Fare) and refundable.
+- **Set in Admin and kept:** Published, title, description, min / max travellers and refundable.
+- **Child fare:** the sheet's Child Fare value, else the adult fare. Columns the system doesn't read (e.g. Cabin Class, Fare Type, Status) can be deleted.
 - **Infant fare:** from the sheet's Infant Fare column, else the Infant fare setting. It is not edited per fare.
 - Rows deleted from the sheet, departed, or no longer readable are **deactivated**, never deleted. Bookings keep their fare.
 - **Infant fare**: a value in the row's optional "Infant Fare" column first; if empty, the airline's fixed ₹ price from Settings → Infant fare per airline (one line per airline, e.g. `IX 7900`, ₹ fares only); else the general infant setting.
