@@ -1,0 +1,10 @@
+name = "leadvyne-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+account_id = "f098f93799dd7203d996a8cb1a982ce1"
+workers_dev = false
+
+# leadvyne.zamrabooking.com is dedicated to this Worker (Cloudflare manages its DNS record).
+routes = [
+  { pattern = "leadvyne.zamrabooking.com", custom_domain = true }
+]
