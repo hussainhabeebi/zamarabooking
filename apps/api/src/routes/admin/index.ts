@@ -25,6 +25,7 @@ import { flightSourcesAdminRoutes } from "./flight-sources.js";
 import { akbarCancellationAdminRoutes } from "./akbar-cancellation.js";
 import { analyticsAdminRoutes } from "./analytics.js";
 import { visaAdminRoutes } from "./visa.js";
+import { b2fAdminRoutes } from "./b2f.js";
 import { activityAdminRoutes, customersAdminRoutes, leadsAdminRoutes } from "./customers.js";
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -79,6 +80,7 @@ adminRoutes.route("/customers",     customersAdminRoutes);  // STAFF section "cu
 adminRoutes.route("/leads",         leadsAdminRoutes);      // STAFF section "customers"; rules full admins
 adminRoutes.route("/activity",      activityAdminRoutes);   // full admins only (not a STAFF section)
 adminRoutes.route("/visa",          visaAdminRoutes);        // STAFF section "visa"   // STAFF section "analytics"; customer details gated inside
+adminRoutes.route("/b2f",           b2fAdminRoutes);         // STAFF section "b2f" (website settings: full admins only)
 
 // Platform-level dashboard stats (SUPER_ADMIN only)
 adminRoutes.get("/dashboard", async (c) => {

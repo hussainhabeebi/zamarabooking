@@ -17,6 +17,7 @@
     "deploy:web":     "pnpm --filter @zamrabooking/web deploy",
     "deploy:portal":  "pnpm --filter @zamrabooking/portal deploy",
     "deploy:admin":   "pnpm --filter @zamrabooking/admin deploy",
+    "deploy:b2f":     "pnpm --filter @zamrabooking/b2f deploy",
     "clean":          "turbo run clean && find . -name 'node_modules' -type d -prune -exec rm -rf '{}' +"
   },
   "devDependencies": {

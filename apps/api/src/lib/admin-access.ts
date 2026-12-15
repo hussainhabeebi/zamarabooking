@@ -27,6 +27,7 @@ export const STAFF_SECTIONS = [
   // Customer names / emails / phones in analytics also need the "bookings" section (routes/admin/analytics.ts).
   { key: "analytics",        label: "Customer analytics & reports",        paths: ["/analytics"] },
   { key: "visa",             label: "Visa applications & price list",      paths: ["/visa"] },
+  { key: "b2f",              label: "ZAMRA B2F (freelancers, courses, payments, booking requests)", paths: ["/b2f"] },
 ] as const;
 export type StaffSection = (typeof STAFF_SECTIONS)[number]["key"];
 export const STAFF_SECTION_KEYS = STAFF_SECTIONS.map((s) => s.key) as StaffSection[];
