@@ -9,6 +9,7 @@ import { agentNumberFrom, resolveAgentNumber, trackAgentActivity, type ResolvedA
 import { collectExchanges, persistExchanges, persistInBackground } from "../lib/api-exchanges.js";
 import { recordFareObservation, sendFareAlerts } from "../lib/fare-insights.js";
 import { recordFareHistory } from "../lib/fare-history.js";
+import { isAkbarSpecial, recordAkbarSpecialFares } from "../lib/akbar-special-sheet.js";
 import { optionalAgentId } from "../lib/agent-markup.js";
 import { agentPricing, rulesFor } from "../lib/agent-program.js";
 import { akbarClient, getAkbarSettings, getAkbarToken, getPoomasSettings, rememberOfflineFares, searchManualFares } from "../lib/flight-sources.js";
@@ -610,6 +611,11 @@ async function runSearch(
         // Fare history (lowest fare per day) is independent: its failure never blocks the alerts.
         await recordFareHistory(db, tenantId, { ...params, currency: fareCurrency }, pricedFares)
           .catch((err) => console.error("[search] fare history update failed", err));
+        // Akbar special fares (AKB-SPCL) for the view-only AKBAR SPLR FARES sheet (docs/akbar-special-sheet.md).
+        if (pricedFares.some(isAkbarSpecial)) {
+          await recordAkbarSpecialFares(db, tenantId, { ...params, currency: fareCurrency }, pricedFares)
+            .catch((err) => console.error("[search] Akbar special fares update failed", err));
+        }
         const due = await recordFareObservation(c.env.FARE_CACHE_KV, tenantId, { ...params, currency: fareCurrency }, pricedFares);
         if (due.length) await sendFareAlerts(c.env, db, due);
       } catch (err) {

@@ -110,3 +110,8 @@ Each row is looked up once, then again only when its flight number or times chan
     stored; **Make a new script** replaces the key (the old script stops), **Switch the button off**
     removes it. Each use is audited (`GROUP_SHEET_SYNCED_FROM_SHEET`).
   - Clicks within a minute of the last sync show that sync's result instead of reading the sheet again.
+
+## Related: AKBAR SPLR FARES sheet
+
+A separate, view-only sheet of Akbar special (AKB-SPCL) fares seen in customer searches: see
+[akbar-special-sheet.md](akbar-special-sheet.md). It uses the same service account but never the group fares tab.

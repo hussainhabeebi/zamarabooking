@@ -42,6 +42,7 @@ import { customerTripRoutes, guestTripRoutes } from "./routes/trips.js";
 import { customerAccountRoutes, customerSupportRoutes, createGuestSupportRequest } from "./routes/customer-account.js";
 import { syncAllManualFareSheets } from "./lib/flight-sources.js";
 import { syncAllGroupSheets } from "./lib/group-sheet.js";
+import { writeAllAkbarSpecialSheets } from "./lib/akbar-special-sheet.js";
 import { releaseGroupSeats } from "./lib/group-fares.js";
 import { runAkbarAutoChecks } from "./lib/akbar-auto-check.js";
 import { runWhatsAppReminders } from "./lib/whatsapp-automation.js";
@@ -169,10 +170,15 @@ export default {
   // Cron (wrangler.toml [triggers]): hourly Google Sheet sync of manual fares (group fares sheet every 15 minutes);
   // every 4 hours, re-check routes with fare alerts and refresh exchange rates.
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // AKBAR SPLR FARES sheet (view-only, docs/akbar-special-sheet.md): every 15 minutes with the group sheet.
+    const akbarSheet = () => ctx.waitUntil(writeAllAkbarSpecialSheets(env, createDb(env.DB))
+      .then((r) => console.info("[akbar-special-sheet] write", JSON.stringify(r)))
+      .catch((err) => console.error("[akbar-special-sheet] write", err)));
     if (event.cron === GROUP_SHEET_CRON) {
       ctx.waitUntil(syncAllGroupSheets(env, createDb(env.DB))
         .then((r) => console.info("[group-sheet] sync", JSON.stringify(r)))
         .catch((err) => console.error("[group-sheet] sync", err)));
+      akbarSheet();
       return;
     }
     if (event.cron === SHEET_SYNC_CRON) {
@@ -183,6 +189,7 @@ export default {
       ctx.waitUntil(syncAllGroupSheets(env, createDb(env.DB))
         .then((r) => console.info("[group-sheet] sync", JSON.stringify(r)))
         .catch((err) => console.error("[group-sheet] sync", err)));
+      akbarSheet();
       // Group fares: seats of unpaid checkouts past their hold, and of cancelled bookings, go back on sale.
       ctx.waitUntil(releaseGroupSeats(createDb(env.DB))
         .then((r) => console.info("[group-fares] seats released", JSON.stringify(r)))

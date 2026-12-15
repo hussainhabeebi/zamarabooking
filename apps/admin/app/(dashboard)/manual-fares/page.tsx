@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { API, apiHeaders } from "@/lib/api";
 import { GroupSheetPanel } from "./group-sheet";
+import { AkbarSpecialSheetPanel } from "./akbar-special-sheet";
 import { GroupRequests } from "./group-requests";
 
 type Fare = {
@@ -230,6 +231,7 @@ function FaresTab() {
       )}
 
       <GroupSheetPanel onImported={load} />
+      <AkbarSpecialSheetPanel />
 
       {error && <div style={errBox}>{error}</div>}
       {notice && <div style={okBox}>{notice}</div>}
