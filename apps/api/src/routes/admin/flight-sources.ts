@@ -23,6 +23,7 @@ import {
   createSheetButtonKey, decideFlightCheck, getGroupSheetSettings, removeSheetButtonKey, sheetButtonInfo, groupSheetStatus, listFlightChecks, saveGroupSheetSettings, serviceAccountEmail, syncGroupSheet,
 } from "../../lib/group-sheet.js";
 import { sheetRef } from "../../lib/google-sheets.js";
+import { akbarSpecialCounts, getAkbarSheetSettings, saveAkbarSheetSettings, writeAkbarSpecialSheet } from "../../lib/akbar-special-sheet.js";
 
 import { GROUP_REQUEST_STATUSES, GROUP_REQUEST_STATUS_KEYS, NOTE_KINDS, getGroupRequest, listGroupRequests, updateGroupRequest } from "../../lib/group-requests.js";
 
@@ -320,6 +321,41 @@ flightSourcesAdminRoutes.post("/group-sheet/checks/:id", zValidator("json", z.ob
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
   }
+});
+
+// ── AKBAR SPLR FARES sheet (view-only, lib/akbar-special-sheet.ts, docs/akbar-special-sheet.md) ──
+
+flightSourcesAdminRoutes.get("/akbar-special-sheet", async (c) => {
+  const tenantId = c.get("tenantId");
+  const [settings, counts] = await Promise.all([
+    getAkbarSheetSettings(c.env, tenantId),
+    akbarSpecialCounts(c.get("db"), tenantId).catch(() => ({ upcoming: 0, shown: 0 })),
+  ]);
+  return c.json({ settings, counts, serviceAccountEmail: serviceAccountEmail(c.env) });
+});
+
+flightSourcesAdminRoutes.put("/akbar-special-sheet", zValidator("json", z.object({ enabled: z.boolean(), sheetUrl: z.string().trim().max(1000) })), async (c) => {
+  fullAdminOnly(c.get("userRole"));
+  const body = c.req.valid("json");
+  if (body.sheetUrl && !sheetRef(body.sheetUrl)) return c.json({ error: "Paste the Google Sheets link of the tab (https://docs.google.com/spreadsheets/d/…/edit?gid=…)." }, 400);
+  const tenantId = c.get("tenantId");
+  const group = await getGroupSheetSettings(c.env, tenantId);
+  const a = body.sheetUrl ? sheetRef(body.sheetUrl) : null, g = group.sheetUrl ? sheetRef(group.sheetUrl) : null;
+  if (a && g && a.spreadsheetId === g.spreadsheetId && a.gid === g.gid) {
+    return c.json({ error: "That is the group fares tab. Zamra replaces the whole AKBAR SPLR FARES tab, so use a different sheet or tab." }, 400);
+  }
+  const saved = await getAkbarSheetSettings(c.env, tenantId);
+  await saveAkbarSheetSettings(c.env, tenantId, { ...saved, ...body });
+  await audit(c.get("db"), { tenantId, userId: c.get("userId"), action: "AKBAR_SPECIAL_SHEET_SETTINGS_SAVED", entity: "AkbarSpecialSheetSettings", entityId: tenantId,
+    before: { enabled: saved.enabled, sheetUrl: saved.sheetUrl }, after: body });
+  return c.json({ ok: true });
+});
+
+flightSourcesAdminRoutes.post("/akbar-special-sheet/sync", async (c) => {
+  const force = (await c.req.json().catch(() => ({})) as { force?: unknown }).force === true;   // replace a tab holding other data
+  if (force) fullAdminOnly(c.get("userRole"));
+  const result = await writeAkbarSpecialSheet(c.env, c.get("db"), c.get("tenantId"), { force });
+  return c.json(result, result.ok ? 200 : 422);
 });
 
 flightSourcesAdminRoutes.post("/manual/sync", async (c) => {

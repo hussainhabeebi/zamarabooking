@@ -1,6 +1,7 @@
 // Google Sheets API with a service account (GOOGLE_SERVICE_ACCOUNT_JSON, docs/group-sheet.md).
 // The sheet is shared with the service account's email as Editor. Only the cells Zamra fills are
-// written: values (as if typed) and, for API-filled flight data, red text.
+// written: values (as if typed) and, for API-filled flight data, red text. The one exception is the
+// view-only AKBAR SPLR FARES tab (lib/akbar-special-sheet.ts), which Zamra owns and replaces whole.
 import { importPKCS8, SignJWT } from "jose";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -113,6 +114,33 @@ export class SheetsClient {
     const range = encodeURIComponent(`'${title.replace(/'/g, "''")}'`);
     const d = await this.call<{ values?: string[][] }>(`${SHEETS}/${encodeURIComponent(spreadsheetId)}/values/${range}?valueRenderOption=FORMATTED_VALUE&majorDimension=ROWS`);
     return d.values ?? [];
+  }
+
+  /** Replaces everything on the tab with these rows (as if typed): a header row in bold, frozen. Only for tabs Zamra owns. */
+  async replaceTab(spreadsheetId: string, title: string, gid: number, rows: string[][]) {
+    const cols = Math.max(1, ...rows.map((r) => r.length));
+    const size = this.grid.get(gid);
+    const needCols = size ? cols - size.cols : 0;
+    const needRows = size ? rows.length + 1 - size.rows : 0;
+    const tab = `'${title.replace(/'/g, "''")}'`;
+    const base = `${SHEETS}/${encodeURIComponent(spreadsheetId)}`;
+    await this.call(`${base}:batchUpdate`, {
+      method: "POST",
+      body: JSON.stringify({
+        requests: [
+          ...(needCols > 0 ? [{ appendDimension: { sheetId: gid, dimension: "COLUMNS", length: needCols } }] : []),
+          ...(needRows > 0 ? [{ appendDimension: { sheetId: gid, dimension: "ROWS", length: needRows } }] : []),
+          { updateSheetProperties: { properties: { sheetId: gid, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } },
+          { repeatCell: { range: { sheetId: gid, startRowIndex: 0, endRowIndex: 1 }, cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: "userEnteredFormat.textFormat.bold" } },
+        ],
+      }),
+    });
+    if (size) this.grid.set(gid, { cols: size.cols + Math.max(needCols, 0), rows: size.rows + Math.max(needRows, 0) });
+    await this.call(`${base}/values/${encodeURIComponent(tab)}:clear`, { method: "POST", body: "{}" });
+    await this.call(`${base}/values/${encodeURIComponent(`${tab}!A1`)}?valueInputOption=USER_ENTERED`, {
+      method: "PUT",
+      body: JSON.stringify({ range: `${tab}!A1`, majorDimension: "ROWS", values: rows }),
+    });
   }
 
   /** Writes cells as if typed (dates / times keep the sheet's formats), then colours the red ones. */
