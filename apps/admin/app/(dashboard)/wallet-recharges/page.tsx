@@ -17,11 +17,11 @@ type Recharge = {
 };
 type Bank = {
   id: string; label: string; bankName: string; accountName: string; accountNumber: string; iban: string; swift: string; ifsc: string;
-  branch: string; currency: string; country: string; instructions: string; active: boolean; upiId?: string;
+  branch: string; currency: string; country: string; instructions: string; active: boolean;
 };
 
 const CURRENCIES = ["AED", "INR", "USD", "SAR", "QAR", "OMR", "KWD", "BHD"];
-const blankBank = { label: "", bankName: "", accountName: "", accountNumber: "", iban: "", swift: "", ifsc: "", branch: "", currency: "AED", country: "AE", instructions: "", upiId: "", active: true };
+const blankBank = { label: "", bankName: "", accountName: "", accountNumber: "", iban: "", swift: "", ifsc: "", branch: "", currency: "AED", country: "AE", instructions: "", active: true };
 const STATUS_LABEL: Record<string, string> = { OPEN: "Waiting", IN_PROGRESS: "Waiting", APPROVED: "Credited", REJECTED: "Rejected" };
 
 export default function WalletRechargesPage() {
@@ -165,7 +165,7 @@ function BankAccounts({ banks, act }: { banks: Bank[]; act: (fn: () => Promise<u
 
   function edit(b: Bank) {
     const { id: _id, ...rest } = b;
-    setForm({ ...blankBank, ...rest, upiId: rest.upiId ?? "" }); setEditing(b.id); setShowForm(true);
+    setForm({ ...blankBank, ...rest }); setEditing(b.id); setShowForm(true);
   }
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -201,7 +201,6 @@ function BankAccounts({ banks, act }: { banks: Bank[]; act: (fn: () => Promise<u
               <select style={ui.input} value={form.currency} onChange={(e) => set("currency", e.target.value)}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select>
             </label>
             {input("country", "Country (2 letters)", { maxLength: 2, placeholder: "AE" })}
-            {input("upiId", "UPI ID (India, optional)", { placeholder: "zamara789qr@fbl" })}
           </div>
           <label style={{ ...ui.label, marginTop: 12 }}>Instructions for agencies
             <input style={ui.input} placeholder="e.g. Use your agent number as the transfer reference" value={form.instructions} onChange={(e) => set("instructions", e.target.value)} />
@@ -225,7 +224,6 @@ function BankAccounts({ banks, act }: { banks: Bank[]; act: (fn: () => Promise<u
               {b.iban && <><br /><span style={ui.muted}>IBAN</span> <span style={{ fontFamily: "monospace" }}>{b.iban}</span></>}
               {b.swift && <><br /><span style={ui.muted}>SWIFT</span> {b.swift}</>}
               {b.ifsc && <><br /><span style={ui.muted}>IFSC</span> {b.ifsc}</>}
-              {b.upiId && <><br /><span style={ui.muted}>UPI</span> <span style={{ fontFamily: "monospace" }}>{b.upiId}</span> <span style={ui.muted}>· QR shown to agencies</span></>}
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
               <button style={ui.ghost} onClick={() => edit(b)}>Edit</button>
