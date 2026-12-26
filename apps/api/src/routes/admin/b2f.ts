@@ -7,8 +7,9 @@ import { HTTPException } from "hono/http-exception";
 import { and, asc, desc, eq, gte, inArray, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import {
   b2fAssignments, b2fBookingEvents, b2fBookingRequests, b2fClasses, b2fCourses, b2fCustomers, b2fEnquiries, b2fEnrollments,
-  b2fFreelancers, b2fMaterials, b2fMentors, b2fNotifications, b2fPayments, b2fPosters, b2fRankHistory, b2fSubmissions, users,
+  b2fFreelancers, b2fMaterials, b2fMentors, b2fNotifications, b2fPayments, b2fPosters, b2fRankHistory, b2fSubmissions, b2fWallets, b2fWalletTopups, users,
 } from "@zamrabooking/db/schema";
+import { applyWalletTxn, requestPayment, roundMoney, walletBalance, walletStatement } from "../../lib/b2f-wallet.js";
 import type { Env, Variables } from "../../types.js";
 import { pbkdf2HashPassword } from "../auth.js";
 import { normalizePhone } from "../../lib/customer-otp.js";
@@ -57,7 +58,7 @@ b2fAdminRoutes.get("/dashboard", async (c) => {
   const db = c.get("db");
   const t = tid(c);
   const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
-  const [fl, pay, revenue, reqs, enq, upcoming, recentReg, levels] = await Promise.all([
+  const [fl, pay, revenue, reqs, enq, upcoming, recentReg, levels, topups] = await Promise.all([
     db.select({ status: b2fFreelancers.status, n: sql<number>`count(*)` }).from(b2fFreelancers).where(eq(b2fFreelancers.tenantId, t)).groupBy(b2fFreelancers.status),
     db.select({ n: sql<number>`count(*)` }).from(b2fPayments).where(and(eq(b2fPayments.tenantId, t), eq(b2fPayments.status, "SUBMITTED"))),
     db.select({ total: sql<number>`coalesce(sum(${b2fPayments.amount}), 0)`, month: sql<number>`coalesce(sum(case when ${b2fPayments.reviewedAt} >= ${monthStart.toISOString()} then ${b2fPayments.amount} else 0 end), 0)` })
@@ -68,11 +69,13 @@ b2fAdminRoutes.get("/dashboard", async (c) => {
       .innerJoin(b2fCourses, eq(b2fCourses.id, b2fClasses.courseId)).where(and(eq(b2fClasses.tenantId, t), gte(b2fClasses.scheduledAt, new Date()))).orderBy(asc(b2fClasses.scheduledAt)).limit(5),
     db.select().from(b2fFreelancers).where(eq(b2fFreelancers.tenantId, t)).orderBy(desc(b2fFreelancers.createdAt)).limit(5),
     db.select({ level: b2fFreelancers.starLevel, n: sql<number>`count(*)` }).from(b2fFreelancers).where(and(eq(b2fFreelancers.tenantId, t), eq(b2fFreelancers.status, "ACTIVE"))).groupBy(b2fFreelancers.starLevel),
+    db.select({ n: sql<number>`count(*)` }).from(b2fWalletTopups).where(and(eq(b2fWalletTopups.tenantId, t), eq(b2fWalletTopups.status, "SUBMITTED"))),
   ]);
   const by = Object.fromEntries(reqs.map((r) => [r.status, Number(r.n)]));
   return c.json({
     freelancers: Object.fromEntries(fl.map((r) => [r.status, Number(r.n)])),
     pendingPayments: Number(pay[0]?.n ?? 0),
+    pendingTopups: Number(topups[0]?.n ?? 0),
     revenue: { total: Number(revenue[0]?.total ?? 0), month: Number(revenue[0]?.month ?? 0) },
     bookings: by, openBookings: OPEN_REQUEST_STATUSES.reduce((a, s) => a + (by[s] ?? 0), 0),
     newEnquiries: Number(enq[0]?.n ?? 0), upcoming, recentRegistrations: recentReg.map(freelancerOut),
@@ -583,8 +586,10 @@ b2fAdminRoutes.get("/bookings/:id", async (c) => {
   if (!row) return c.json({ error: "Booking request not found" }, 404);
   const events = await db.select({ e: b2fBookingEvents, staff: users.name }).from(b2fBookingEvents).leftJoin(users, eq(users.id, b2fBookingEvents.actorId))
     .where(eq(b2fBookingEvents.requestId, row.r.id)).orderBy(asc(b2fBookingEvents.createdAt));
+  const [payment, balance] = await Promise.all([requestPayment(db, row.r.id), walletBalance(db, row.f.id)]);
   return c.json({ booking: { ...row.r, requestCode: requestCode(row.r.requestNo), statusLabel: requestStatusLabel(row.r.status), quotedFare: num(row.r.quotedFare) },
-    freelancer: freelancerOut(row.f), events: events.map(({ e, staff }) => ({ ...e, staff: e.actor === "STAFF" ? staff : null })) });
+    freelancer: freelancerOut(row.f), events: events.map(({ e, staff }) => ({ ...e, staff: e.actor === "STAFF" ? staff : null })),
+    wallet: { balance, ...payment } });
 });
 
 /** Staff update: status, fare quote, PNR / ticket numbers, message. Every change is told to the freelancer. */
@@ -596,6 +601,11 @@ b2fAdminRoutes.patch("/bookings/:id", async (c) => {
   if (!row) return c.json({ error: "Booking request not found" }, 404);
   const r = row.r;
   const set: Partial<typeof b2fBookingRequests.$inferInsert> = { updatedAt: new Date(), handledBy: staffId(c) };
+  // A fare paid from the freelancer's wallet is final: changing it would need a new payment.
+  const fareChange = (b.quotedFare !== undefined && b.quotedFare !== null && b.quotedFare !== "" && Number(b.quotedFare) !== num(r.quotedFare))
+    || ((b.status === "QUOTED" || b.status === "SUBMITTED" || b.status === "IN_PROGRESS") && b.status !== r.status);
+  if (fareChange && (await requestPayment(db, r.id)).paid > 0)
+    return c.json({ error: "This fare is already paid from the freelancer's wallet, so it can't be re-quoted. Cancel this request, refund it to the wallet and ask for a new request." }, 409);
   const parts: string[] = [];
   if (b.quotedFare !== undefined && b.quotedFare !== null && b.quotedFare !== "") {
     const fare = Number(b.quotedFare);
@@ -633,6 +643,132 @@ b2fAdminRoutes.patch("/bookings/:id", async (c) => {
     title, body: [`${r.origin} → ${r.destination} · ${r.departDate}`, message, ...parts, to === "QUOTED" ? "Open the request to approve the fare." : ""].filter(Boolean).join("\n"),
   }));
   return c.json({ ok: true });
+});
+
+/** Refund a wallet-paid fare (once) after the request is cancelled or not possible. Up to the amount paid. */
+b2fAdminRoutes.post("/bookings/:id/refund", async (c) => {
+  const db = c.get("db");
+  const b = await body(c);
+  const [row] = await db.select({ r: b2fBookingRequests, f: b2fFreelancers }).from(b2fBookingRequests).innerJoin(b2fFreelancers, eq(b2fFreelancers.id, b2fBookingRequests.freelancerId))
+    .where(and(eq(b2fBookingRequests.id, c.req.param("id")), eq(b2fBookingRequests.tenantId, tid(c)))).limit(1);
+  if (!row) return c.json({ error: "Booking request not found" }, 404);
+  const { r, f } = row;
+  if (r.status !== "CANCELLED" && r.status !== "REJECTED") return c.json({ error: "Mark the request Cancelled or Not possible before refunding." }, 409);
+  const pay = await requestPayment(db, r.id);
+  if (!pay.paid) return c.json({ error: "Nothing was paid from the wallet for this request." }, 409);
+  if (pay.refunded) return c.json({ error: "This request has already been refunded." }, 409);
+  const amount = roundMoney(b.amount === undefined || b.amount === "" ? pay.paid : Number(b.amount));
+  if (!Number.isFinite(amount) || amount <= 0 || amount > pay.paid) return c.json({ error: `Enter a refund between ₹1 and ₹${pay.paid.toLocaleString("en-IN")}.` }, 400);
+  const note = cleanMultiline(b.note, 300) || null;
+  const res = await applyWalletTxn(db, { tenantId: tid(c), freelancerId: f.id, type: "REFUND", amount, requestId: r.id, createdBy: staffId(c),
+    note: [`${requestCode(r.requestNo)} · ${r.customerName}`, note].filter(Boolean).join(" · ") });
+  if (!res.ok) return c.json({ error: "This request has already been refunded." }, 409);
+  const text = `₹${amount.toLocaleString("en-IN")} refunded to the wallet${amount < pay.paid ? ` (paid ₹${pay.paid.toLocaleString("en-IN")})` : ""}.${note ? `\n${note}` : ""}`;
+  await addBookingEvent(db, { tenantId: tid(c), requestId: r.id, actor: "STAFF", actorId: staffId(c), text });
+  c.executionCtx.waitUntil(notifyFreelancer(c.env, db, tid(c), f, { kind: "WALLET", link: "/app/wallet", onceKey: `b2f-refund:${r.id}`,
+    title: `Refund to your wallet — ${requestCode(r.requestNo)}`, body: `${r.origin} → ${r.destination} · ${r.customerName}\n${text}\nNew balance: ₹${res.balance.toLocaleString("en-IN")}` }));
+  return c.json({ ok: true, balance: res.balance });
+});
+
+// ── Wallet (UPI top-ups, balances, adjustments) ─────────────────────────────
+
+b2fAdminRoutes.get("/wallet/topups", async (c) => {
+  const db = c.get("db");
+  const status = c.req.query("status");
+  const q = clean(c.req.query("q"), 60);
+  const conds: SQL[] = [eq(b2fWalletTopups.tenantId, tid(c))];
+  if (status) conds.push(eq(b2fWalletTopups.status, status));
+  if (q) conds.push(or(like(b2fWalletTopups.transactionId, `%${q.toUpperCase()}%`), like(b2fFreelancers.name, `%${q}%`), like(b2fFreelancers.phone, `%${q}%`))!);
+  const p = page(c);
+  const [rows, total, counts] = await Promise.all([
+    db.select({ t: b2fWalletTopups, f: b2fFreelancers, reviewer: users.name }).from(b2fWalletTopups)
+      .innerJoin(b2fFreelancers, eq(b2fFreelancers.id, b2fWalletTopups.freelancerId)).leftJoin(users, eq(users.id, b2fWalletTopups.reviewedBy))
+      .where(and(...conds)).orderBy(desc(b2fWalletTopups.createdAt)).limit(PAGE).offset((p - 1) * PAGE),
+    db.select({ n: sql<number>`count(*)` }).from(b2fWalletTopups).innerJoin(b2fFreelancers, eq(b2fFreelancers.id, b2fWalletTopups.freelancerId)).where(and(...conds)),
+    db.select({ status: b2fWalletTopups.status, n: sql<number>`count(*)` }).from(b2fWalletTopups).where(eq(b2fWalletTopups.tenantId, tid(c))).groupBy(b2fWalletTopups.status),
+  ]);
+  return c.json({
+    topups: rows.map(({ t, f, reviewer }) => ({ ...t, amount: Number(t.amount), reviewer, hasScreenshot: !!t.screenshotKey,
+      freelancer: { id: f.id, code: freelancerCode(f.freelancerNo), name: f.name, phone: f.phone } })),
+    total: Number(total[0]?.n ?? 0), pageSize: PAGE, counts: Object.fromEntries(counts.map((r) => [r.status, Number(r.n)])),
+  });
+});
+b2fAdminRoutes.get("/wallet/topups/:id/screenshot", async (c) => {
+  const [t] = await c.get("db").select().from(b2fWalletTopups).where(and(eq(b2fWalletTopups.id, c.req.param("id")), eq(b2fWalletTopups.tenantId, tid(c)))).limit(1);
+  const obj = t?.screenshotKey ? await c.env.DOCUMENTS_R2.get(t.screenshotKey) : null;
+  if (!obj) return c.json({ error: "Not found" }, 404);
+  return new Response(obj.body as unknown as ReadableStream, { headers: { "Content-Type": t!.screenshotType ?? "image/jpeg", "Cache-Control": "private, no-store" } });
+});
+
+/** Approve → the wallet is credited once (the amount can be corrected to what reached the bank). Reject needs a reason. */
+b2fAdminRoutes.post("/wallet/topups/:id/:decision{approve|reject}", async (c) => {
+  const db = c.get("db");
+  const approve = c.req.param("decision") === "approve";
+  const b = await body(c);
+  const note = cleanMultiline(b.note, 500) || null;
+  if (!approve && !note) return c.json({ error: "Write the reason so the freelancer knows what to fix." }, 400);
+  const [row] = await db.select({ t: b2fWalletTopups, f: b2fFreelancers }).from(b2fWalletTopups)
+    .innerJoin(b2fFreelancers, eq(b2fFreelancers.id, b2fWalletTopups.freelancerId))
+    .where(and(eq(b2fWalletTopups.id, c.req.param("id")), eq(b2fWalletTopups.tenantId, tid(c)))).limit(1);
+  if (!row) return c.json({ error: "Top-up not found" }, 404);
+  const { t, f } = row;
+  let amount = Number(t.amount);
+  if (approve && b.amount !== undefined && b.amount !== "") {
+    amount = roundMoney(Number(b.amount));
+    if (!Number.isFinite(amount) || amount <= 0) return c.json({ error: "Enter the amount received as a number." }, 400);
+  }
+  // Only one decision wins.
+  const [won] = await db.update(b2fWalletTopups).set({ status: approve ? "APPROVED" : "REJECTED", reviewNote: note, reviewedBy: staffId(c), reviewedAt: new Date(),
+    ...(approve ? { amount: amount.toFixed(2) } : {}) })
+    .where(and(eq(b2fWalletTopups.id, t.id), eq(b2fWalletTopups.status, "SUBMITTED"))).returning({ id: b2fWalletTopups.id });
+  if (!won) return c.json({ error: `This top-up is already ${t.status.toLowerCase()}.` }, 409);
+  let balance: number | null = null;
+  if (approve) {
+    const res = await applyWalletTxn(db, { tenantId: tid(c), freelancerId: f.id, type: "TOPUP", amount, topupId: t.id, createdBy: staffId(c), note: `UPI · UTR ${t.transactionId}` });
+    balance = res.ok ? res.balance : await walletBalance(db, f.id);
+  }
+  c.executionCtx.waitUntil(notifyFreelancer(c.env, db, tid(c), f, approve
+    ? { kind: "WALLET", link: "/app/wallet", onceKey: `b2f-topup-ok:${t.id}`,
+        title: `₹${amount.toLocaleString("en-IN")} added to your wallet`, body: `We verified your UPI top-up (UTR ${t.transactionId}).${amount !== Number(t.amount) ? ` Amount received: ₹${amount.toLocaleString("en-IN")} (you entered ₹${Number(t.amount).toLocaleString("en-IN")}).` : ""}${note ? `\n${note}` : ""}\nWallet balance: ₹${(balance ?? 0).toLocaleString("en-IN")}` }
+    : { kind: "WALLET", link: "/app/wallet", onceKey: `b2f-topup-no:${t.id}`,
+        title: "We could not verify your wallet top-up", body: `UTR ${t.transactionId} for ₹${Number(t.amount).toLocaleString("en-IN")}: ${note}\nPlease check and submit it again.` }));
+  return c.json({ ok: true, balance });
+});
+
+/** Every freelancer with a wallet, highest balance first. */
+b2fAdminRoutes.get("/wallet/balances", async (c) => {
+  const q = clean(c.req.query("q"), 60);
+  const conds: SQL[] = [eq(b2fWallets.tenantId, tid(c))];
+  if (q) conds.push(or(like(b2fFreelancers.name, `%${q}%`), like(b2fFreelancers.phone, `%${q}%`))!);
+  const rows = await c.get("db").select({ w: b2fWallets, f: b2fFreelancers }).from(b2fWallets).innerJoin(b2fFreelancers, eq(b2fFreelancers.id, b2fWallets.freelancerId))
+    .where(and(...conds)).orderBy(desc(sql`cast(${b2fWallets.balance} as real)`)).limit(500);
+  const total = rows.reduce((n, r) => n + Number(r.w.balance), 0);
+  return c.json({ total: roundMoney(total), wallets: rows.map(({ w, f }) => ({ freelancer: { id: f.id, code: freelancerCode(f.freelancerNo), name: f.name, phone: f.phone },
+    balance: Number(w.balance), updatedAt: w.updatedAt })) });
+});
+
+b2fAdminRoutes.get("/freelancers/:id/wallet", async (c) => {
+  const f = await freelancer(c, c.req.param("id"));
+  const db = c.get("db");
+  const [balance, statement] = await Promise.all([walletBalance(db, f.id), walletStatement(db, f.id, 500)]);
+  return c.json({ freelancer: { id: f.id, code: freelancerCode(f.freelancerNo), name: f.name, phone: f.phone }, balance, statement });
+});
+
+/** Staff correction: + credit or − debit (never below zero), with a reason the freelancer sees. */
+b2fAdminRoutes.post("/freelancers/:id/wallet/adjust", async (c) => {
+  const f = await freelancer(c, c.req.param("id"));
+  const db = c.get("db");
+  const b = await body(c);
+  const amount = roundMoney(Number(b.amount));
+  const note = cleanMultiline(b.note, 300);
+  if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 500_000) return c.json({ error: "Enter the amount: positive to add, negative to deduct." }, 400);
+  if (!note) return c.json({ error: "Write the reason; the freelancer sees it in their statement." }, 400);
+  const res = await applyWalletTxn(db, { tenantId: tid(c), freelancerId: f.id, type: "ADJUSTMENT", amount, note, createdBy: staffId(c) });
+  if (!res.ok) return c.json({ error: res.reason === "INSUFFICIENT" ? `The balance is only ₹${res.balance.toLocaleString("en-IN")}.` : "Try again." }, 409);
+  c.executionCtx.waitUntil(notifyFreelancer(c.env, db, tid(c), f, { kind: "WALLET", link: "/app/wallet", onceKey: `b2f-adjust:${res.txnId}`,
+    title: amount > 0 ? `₹${amount.toLocaleString("en-IN")} added to your wallet` : `₹${(-amount).toLocaleString("en-IN")} deducted from your wallet`,
+    body: `${note}\nWallet balance: ₹${res.balance.toLocaleString("en-IN")}` }));
+  return c.json({ ok: true, balance: res.balance });
 });
 
 // ── Customers (every freelancer's, read-only) ───────────────────────────────
@@ -845,6 +981,7 @@ b2fAdminRoutes.put("/settings", async (c) => {
     .map((p) => normalizePhone(String(p))).filter((p): p is string => !!p).slice(0, 10);
   if (b.requireApproval !== undefined) s.requireApproval = !!b.requireApproval;
   if (b.weeklyReport !== undefined) s.weeklyReport = !!b.weeklyReport;
+  if (b.walletPayQuotes !== undefined) s.walletPayQuotes = !!b.walletPayQuotes;
   if (b.directMinLevel !== undefined && (STAR_KEYS as readonly string[]).includes(String(b.directMinLevel))) s.directMinLevel = String(b.directMinLevel) as StarLevel;
   if (s.bookingPortalUrl && !/^https:\/\//.test(s.bookingPortalUrl)) return c.json({ error: "The booking portal address must start with https://" }, 400);
   await saveB2fSettings(c.env, tid(c), s);

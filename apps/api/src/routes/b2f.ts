@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { and, asc, desc, eq, gte, inArray, isNull, or, sql, like } from "drizzle-orm";
 import {
   b2fAssignments, b2fBookingEvents, b2fBookingRequests, b2fClasses, b2fCourses, b2fCustomers, b2fEnquiries, b2fEnrollments,
-  b2fFreelancers, b2fMaterials, b2fMentors, b2fNotifications, b2fPayments, b2fPosters, b2fRankHistory, b2fSubmissions,
+  b2fFreelancers, b2fMaterials, b2fMentors, b2fNotifications, b2fPayments, b2fPosters, b2fRankHistory, b2fSubmissions, b2fWalletTopups,
   type B2fPassenger,
 } from "@zamrabooking/db/schema";
 import type { Env } from "../types.js";
@@ -15,6 +15,7 @@ import { normalizePhone, phoneVariants } from "../lib/customer-otp.js";
 import { pbkdf2HashPassword, verifyPassword } from "./auth.js";
 import { sendCustomerWhatsApp } from "../lib/customer-notify.js";
 import { emailLayout, sendMail } from "../lib/email.js";
+import { B2F_WALLET_CURRENCY, TOPUP_MAX, TOPUP_MIN, applyWalletTxn, requestPayment, roundMoney, walletBalance, walletStatement } from "../lib/b2f-wallet.js";
 import {
   CUSTOMER_BOOKING_STATUSES, EMPTY_SCORES, FOLLOW_UP_STATUSES, MAX_SCREENSHOT, OPEN_REQUEST_STATUSES, SCORE_KEYS, SCORE_LABEL,
   STAR_LEVELS, UPLOAD_TYPES, addBookingEvent, alertStaff, b2fAuth, clean, cleanMultiline, freelancerCode, getB2fSettings, isEmail,
@@ -585,7 +586,10 @@ b2fRoutes.get("/bookings/:id", async (c) => {
   const [r] = await db.select().from(b2fBookingRequests).where(and(eq(b2fBookingRequests.id, c.req.param("id")), eq(b2fBookingRequests.freelancerId, c.get("freelancerId")))).limit(1);
   if (!r) return c.json({ error: "Booking request not found" }, 404);
   const events = await db.select().from(b2fBookingEvents).where(eq(b2fBookingEvents.requestId, r.id)).orderBy(asc(b2fBookingEvents.createdAt));
-  return c.json({ booking: requestOut(r), events: events.map(({ actorId: _a, tenantId: _t, ...e }) => e) });
+  const settings = await getB2fSettings(c.env, c.get("tenantId"));
+  const [payment, balance] = await Promise.all([requestPayment(db, r.id), walletBalance(db, r.freelancerId)]);
+  return c.json({ booking: requestOut(r), events: events.map(({ actorId: _a, tenantId: _t, ...e }) => e),
+    wallet: { payQuotes: walletPays(settings, r), balance, ...payment } });
 });
 
 b2fRoutes.post("/bookings", async (c) => {
@@ -651,21 +655,110 @@ b2fRoutes.post("/bookings/:id/action", async (c) => {
   const action = String(b.action ?? "");
   const message = cleanMultiline(b.message, 1000);
   let to: string | null = null;
-  if (action === "approve") { if (r.status !== "QUOTED") return c.json({ error: "There is no fare quote to approve." }, 409); to = "APPROVED"; }
-  else if (action === "cancel") { if (!OPEN_REQUEST_STATUSES.includes(r.status as never)) return c.json({ error: "This request can no longer be cancelled here. Please message the desk." }, 409); to = "CANCELLED"; }
+  let paidText = "";
+  if (action === "approve") {
+    if (r.status !== "QUOTED") return c.json({ error: "There is no fare quote to approve." }, 409);
+    to = "APPROVED";
+    // Only one approval wins: QUOTED → APPROVED is a conditional update.
+    const [won] = await db.update(b2fBookingRequests).set({ status: to, updatedAt: new Date() })
+      .where(and(eq(b2fBookingRequests.id, r.id), eq(b2fBookingRequests.status, "QUOTED"))).returning({ id: b2fBookingRequests.id });
+    if (!won) return c.json({ error: "There is no fare quote to approve." }, 409);
+    if (walletPays(await getB2fSettings(c.env, tenantId), r)) {
+      const fare = roundMoney(Number(r.quotedFare));
+      const paid = await applyWalletTxn(db, { tenantId, freelancerId: fid, type: "BOOKING", amount: -fare, requestId: r.id,
+        note: `${requestCode(r.requestNo)} · ${r.customerName} · ${r.origin} → ${r.destination}` });
+      if (!paid.ok && paid.reason === "INSUFFICIENT") {
+        await db.update(b2fBookingRequests).set({ status: "QUOTED", updatedAt: new Date() })
+          .where(and(eq(b2fBookingRequests.id, r.id), eq(b2fBookingRequests.status, "APPROVED")));
+        const short = roundMoney(fare - paid.balance);
+        return c.json({ error: `Your wallet balance is ₹${paid.balance.toLocaleString("en-IN")}. Top up ₹${short.toLocaleString("en-IN")} more to approve this fare.`,
+          code: "WALLET_LOW", balance: paid.balance, shortfall: short }, 402);
+      }
+      paidText = ` ₹${fare.toLocaleString("en-IN")} paid from the wallet.`;
+    }
+  }
+  else if (action === "cancel") {
+    if (!OPEN_REQUEST_STATUSES.includes(r.status as never)) return c.json({ error: "This request can no longer be cancelled here. Please message the desk." }, 409);
+    const pay = await requestPayment(db, r.id);
+    if (pay.paid > 0 && !pay.refunded) return c.json({ error: "This fare is already paid from your wallet. Please message the desk to cancel; the refund goes back to your wallet." }, 409);
+    to = "CANCELLED";
+    await db.update(b2fBookingRequests).set({ status: to, updatedAt: new Date() }).where(eq(b2fBookingRequests.id, r.id));
+  }
   else if (action !== "message" || !message) return c.json({ error: "Write a message." }, 400);
-  if (to) await db.update(b2fBookingRequests).set({ status: to, updatedAt: new Date() }).where(eq(b2fBookingRequests.id, r.id));
   await addBookingEvent(db, { tenantId, requestId: r.id, actor: "FREELANCER", actorId: fid, fromStatus: to ? r.status : null, toStatus: to,
-    text: message || (to === "APPROVED" ? "Fare approved — please issue the ticket." : to === "CANCELLED" ? "Request cancelled by the freelancer." : null) });
+    text: [message, to === "APPROVED" ? `Fare approved — please issue the ticket.${paidText}` : to === "CANCELLED" && !message ? "Request cancelled by the freelancer." : ""].filter(Boolean).join("\n") || null });
   if (to) {
     await db.update(b2fCustomers).set({ bookingStatus: to === "APPROVED" ? "QUOTED" : "LOST", updatedAt: new Date() })
       .where(and(eq(b2fCustomers.id, r.customerId ?? ""), eq(b2fCustomers.freelancerId, fid)));
   }
   const f = await me(c);
   c.executionCtx.waitUntil(alertStaff(c.env, db, tenantId, `${requestCode(r.requestNo)}: ${to ? requestStatusLabel(to) : "new message"}`,
-    [`${freelancerCode(f.freelancerNo)} · ${f.name}`, `${r.customerName}: ${r.origin} → ${r.destination} · ${r.departDate}`, message].filter(Boolean),
+    [`${freelancerCode(f.freelancerNo)} · ${f.name}`, `${r.customerName}: ${r.origin} → ${r.destination} · ${r.departDate}`, message, paidText.trim()].filter(Boolean),
     `b2f-br-act:${r.id}:${crypto.randomUUID()}`));
   return c.json({ ok: true, status: to ?? r.status });
+});
+
+// ── Wallet: UPI QR top-ups and fare payments ────────────────────────────────
+
+/** Approving a quote pays it from the wallet (Settings → "Pay fare quotes from the wallet"; INR quotes). */
+function walletPays(s: { walletPayQuotes: boolean }, r: { currency: string }) {
+  return s.walletPayQuotes && r.currency === B2F_WALLET_CURRENCY;
+}
+
+b2fRoutes.get("/wallet", async (c) => {
+  const db = c.get("db");
+  const fid = c.get("freelancerId");
+  const [f, settings, balance, statement, topups] = await Promise.all([
+    me(c), getB2fSettings(c.env, c.get("tenantId")), walletBalance(db, fid), walletStatement(db, fid),
+    db.select().from(b2fWalletTopups).where(eq(b2fWalletTopups.freelancerId, fid)).orderBy(desc(b2fWalletTopups.createdAt)).limit(50),
+  ]);
+  return c.json({
+    balance, currency: B2F_WALLET_CURRENCY, upiId: settings.upiId, payQuotes: settings.walletPayQuotes, min: TOPUP_MIN, max: TOPUP_MAX,
+    note: `Wallet top-up ${freelancerCode(f.freelancerNo)}`, statement,
+    topups: topups.map((t) => ({ id: t.id, amount: Number(t.amount), transactionId: t.transactionId, status: t.status, reviewNote: t.reviewNote, createdAt: t.createdAt, reviewedAt: t.reviewedAt })),
+  });
+});
+
+/** UPI top-up: amount + UTR + screenshot (multipart). Staff verify in Admin → ZAMRA B2F → Wallet. */
+b2fRoutes.post("/wallet/topups", async (c) => {
+  const db = c.get("db");
+  const tenantId = c.get("tenantId");
+  const fid = c.get("freelancerId");
+  if (await overLimit(c, "topup", 20)) return c.json({ error: "Too many top-ups. Please try again in an hour." }, 429);
+  let form: FormData;
+  try { form = await c.req.formData(); } catch { return c.json({ error: "Send the top-up form with the screenshot." }, 400); }
+  const amount = roundMoney(Number(clean(form.get("amount"), 20)));
+  const transactionId = clean(form.get("transactionId"), 60).replace(/\s/g, "").toUpperCase();
+  const file = form.get("screenshot");
+  if (!Number.isFinite(amount) || amount < TOPUP_MIN || amount > TOPUP_MAX) return c.json({ error: `Enter an amount between ₹${TOPUP_MIN} and ₹${TOPUP_MAX.toLocaleString("en-IN")}.` }, 400);
+  if (!/^[A-Z0-9]{6,30}$/.test(transactionId)) return c.json({ error: "Please enter the UTR / transaction ID from your UPI app (usually 12 digits)." }, 400);
+  if (!(file instanceof File) || !file.size) return c.json({ error: "Please upload the payment screenshot." }, 400);
+  if (!UPLOAD_TYPES.includes(file.type)) return c.json({ error: "The screenshot must be a JPG, PNG, WEBP image or a PDF." }, 400);
+  if (file.size > MAX_SCREENSHOT) return c.json({ error: "The screenshot is larger than 5 MB." }, 400);
+  const [[dupe], [dupeCourse], [pending]] = await Promise.all([
+    db.select({ id: b2fWalletTopups.id }).from(b2fWalletTopups).where(and(eq(b2fWalletTopups.tenantId, tenantId), eq(b2fWalletTopups.transactionId, transactionId))).limit(1),
+    db.select({ id: b2fPayments.id }).from(b2fPayments).where(and(eq(b2fPayments.tenantId, tenantId), eq(b2fPayments.transactionId, transactionId))).limit(1),
+    db.select({ n: sql<number>`count(*)` }).from(b2fWalletTopups).where(and(eq(b2fWalletTopups.freelancerId, fid), eq(b2fWalletTopups.status, "SUBMITTED"))),
+  ]);
+  if (dupe || dupeCourse) return c.json({ error: "This UTR / transaction ID has already been submitted." }, 409);
+  if (Number(pending?.n ?? 0) >= 5) return c.json({ error: "You have 5 top-ups waiting for verification. Please wait until they are verified." }, 409);
+
+  const id = crypto.randomUUID();
+  const ext = file.type === "application/pdf" ? "pdf" : file.type.split("/")[1];
+  const key = `b2f/wallet/${tenantId}/${id}.${ext}`;
+  await c.env.DOCUMENTS_R2.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  try {
+    await db.insert(b2fWalletTopups).values({ id, tenantId, freelancerId: fid, amount: amount.toFixed(2), currency: B2F_WALLET_CURRENCY, transactionId,
+      screenshotKey: key, screenshotType: file.type, status: "SUBMITTED" });
+  } catch (e) {
+    await c.env.DOCUMENTS_R2.delete(key).catch(() => {});
+    if (/UNIQUE/i.test(String((e as Error).message))) return c.json({ error: "This UTR / transaction ID has already been submitted." }, 409);
+    throw e;
+  }
+  const f = await me(c);
+  c.executionCtx.waitUntil(alertStaff(c.env, db, tenantId, "Wallet top-up to verify", [`${freelancerCode(f.freelancerNo)} · ${f.name} (${f.phone})`,
+    `Amount: ₹${amount.toLocaleString("en-IN")}`, `UTR: ${transactionId}`], `b2f-topup:${id}`));
+  return c.json({ ok: true, topupId: id });
 });
 
 // ── Mode 2: direct booking portal access ────────────────────────────────────

@@ -68,6 +68,13 @@ export function money(n: number | string | null | undefined, cur = "INR") {
   try { return new Intl.NumberFormat("en-IN", { style: "currency", currency: cur, maximumFractionDigits: 0 }).format(v); } catch { return `${cur} ${v}`; }
 }
 
+/** Wallet amounts: paise shown when there are any, so a balance is never rounded up. */
+export function moneyExact(n: number | string | null | undefined, cur = "INR") {
+  const v = Number(n ?? 0);
+  const frac = Math.round(Math.abs(v) * 100) % 100 !== 0;
+  try { return new Intl.NumberFormat("en-IN", { style: "currency", currency: cur, minimumFractionDigits: frac ? 2 : 0, maximumFractionDigits: 2 }).format(v); } catch { return `${cur} ${v}`; }
+}
+
 export const fmtDate = (s: string | null | undefined) => (s ? new Date(s.length === 10 ? `${s}T00:00:00` : s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—");
 export const fmtDateTime = (s: string | null | undefined) => (s ? new Date(s).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 

@@ -24,6 +24,7 @@ const NAV = [
   { group: "Business", items: [
     { href: "/app/bookings", label: "Booking Requests", icon: "✈️" },
     { href: "/app/history", label: "Booking History", icon: "🧾" },
+    { href: "/app/wallet", label: "My Wallet", icon: "💳" },
     { href: "/app/customers", label: "My Customers", icon: "🗂️" },
     { href: "/app/posters", label: "Fare & Marketing Posters", icon: "🖼️" },
     { href: "/app/ranking", label: "Star Ranking", icon: "⭐" },

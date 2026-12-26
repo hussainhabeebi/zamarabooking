@@ -49,10 +49,10 @@ function SiteSettings() {
         </div>
       </div>
       <div style={ui.card}>
-        <h2 style={ui.h2}>Registration & course payments</h2>
+        <h2 style={ui.h2}>Registration, course payments & wallet</h2>
         <div style={{ display: "grid", gap: 10 }}>
           <label style={{ ...ui.text, display: "flex", gap: 8 }}><input type="checkbox" checked={!!s.requireApproval} onChange={(e) => setS({ ...s, requireApproval: e.target.checked })} /> New registrations wait for staff approval before they can sign in</label>
-          <div style={two}><Field label="UPI ID (shows a pay button on mobile)"><input style={input} value={s.upiId} onChange={set("upiId")} placeholder="zamra@bank" /></Field></div>
+          <div style={two}><Field label="UPI ID (course fees and wallet QR top-ups)"><input style={input} value={s.upiId} onChange={set("upiId")} placeholder="zamra@bank" /></Field></div>
           <Field label="Payment instructions (bank account, UPI, what to write in the remark)"><textarea style={{ ...input, minHeight: 90 }} value={s.paymentInstructions} onChange={set("paymentInstructions")} /></Field>
         </div>
       </div>
@@ -74,6 +74,7 @@ function SiteSettings() {
             <Field label="Staff WhatsApp numbers (one per line) — new registrations, payments, booking requests"><textarea style={{ ...input, minHeight: 70 }} value={s.staffPhones} onChange={set("staffPhones")} /></Field>
             <Field label="Staff email for the same alerts"><input style={input} value={s.staffEmail} onChange={set("staffEmail")} /></Field>
           </div>
+          <label style={{ ...ui.text, display: "flex", gap: 8 }}><input type="checkbox" checked={s.walletPayQuotes !== false} onChange={(e) => setS({ ...s, walletPayQuotes: e.target.checked })} /> Freelancers pay approved fare quotes from their wallet (they top up by UPI QR to the UPI ID above)</label>
           <label style={{ ...ui.text, display: "flex", gap: 8 }}><input type="checkbox" checked={!!s.weeklyReport} onChange={(e) => setS({ ...s, weeklyReport: e.target.checked })} /> Send every active freelancer a weekly performance report on Monday</label>
         </div>
       </div>

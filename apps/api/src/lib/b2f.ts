@@ -96,6 +96,7 @@ export interface B2fSettings {
   requireApproval: boolean;    // new registrations wait for staff approval before they can sign in
   paymentInstructions: string; // UPI ID, bank details…
   upiId: string;
+  walletPayQuotes: boolean;    // fare quotes are paid from the freelancer's wallet when they approve
   bookingPortalUrl: string;    // mode 2: direct access for approved freelancers
   directCriteria: string;      // shown to freelancers: who can get direct access
   directMinLevel: StarLevel;   // minimum star level to apply for direct access
@@ -111,6 +112,7 @@ export const DEFAULT_SETTINGS: B2fSettings = {
   requireApproval: false,
   paymentInstructions: "Pay the course fee by UPI or bank transfer, then enter the transaction ID and upload the payment screenshot. Your course opens as soon as our team verifies the payment.",
   upiId: "",
+  walletPayQuotes: true,
   bookingPortalUrl: "https://portal.zamrabooking.com",
   directCriteria: "Complete your course, reach 2 Star or above and keep a clean booking record. Our team reviews every application.",
   directMinLevel: "STAR2",

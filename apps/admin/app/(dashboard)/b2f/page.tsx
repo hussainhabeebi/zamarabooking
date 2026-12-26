@@ -6,7 +6,7 @@ import { money, ui } from "../../../lib/ui";
 import { B2F_SITE, FREELANCER_STATUS, Page, Pill, b2fApi, when } from "../../../lib/b2f";
 
 type Dash = {
-  freelancers: Record<string, number>; pendingPayments: number; revenue: { total: number; month: number }; bookings: Record<string, number>; openBookings: number;
+  freelancers: Record<string, number>; pendingPayments: number; pendingTopups?: number; revenue: { total: number; month: number }; bookings: Record<string, number>; openBookings: number;
   newEnquiries: number; upcoming: { id: string; title: string; scheduledAt: string; course: string }[];
   recentRegistrations: { id: string; freelancerCode: string; name: string; phone: string; city: string | null; status: string; createdAt: string }[];
   levels: { key: string; label: string; count: number }[];
@@ -30,6 +30,7 @@ export default function B2fDashboard() {
             {tile("Active freelancers", d.freelancers.ACTIVE ?? 0, "/b2f/freelancers?status=ACTIVE")}
             {tile("Waiting approval", d.freelancers.PENDING ?? 0, "/b2f/freelancers?status=PENDING", (d.freelancers.PENDING ?? 0) > 0)}
             {tile("Payments to verify", d.pendingPayments, "/b2f/payments", d.pendingPayments > 0)}
+            {tile("Wallet top-ups to verify", d.pendingTopups ?? 0, "/b2f/wallet", (d.pendingTopups ?? 0) > 0)}
             {tile("Open booking requests", d.openBookings, "/b2f/bookings", d.openBookings > 0)}
             {tile("Tickets issued", d.bookings.TICKETED ?? 0, "/b2f/bookings?status=TICKETED")}
             {tile("Course fees this month", money(d.revenue.month), "/b2f/reports")}

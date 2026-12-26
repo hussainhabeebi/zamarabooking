@@ -295,3 +295,59 @@ export const b2fEnquiries = pgTable("b2f_enquiries", {
   status:    text("status").notNull().default("NEW"),   // NEW · CONTACTED · CLOSED
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
 }, (t) => ({ statusIdx: index("b2f_enquiries_status_idx").on(t.tenantId, t.status, t.createdAt) }));
+
+// ── Wallet (migration 0013_b2f_wallet.sql) ───────────────────────────────────
+// A freelancer tops up by UPI QR (staff verify the UTR + screenshot) and pays approved fare quotes
+// from the balance. The balance changes only by one conditional UPDATE … RETURNING (lib/b2f-wallet.ts),
+// and every change is written to the ledger.
+
+/** One wallet per freelancer (INR). */
+export const b2fWallets = pgTable("b2f_wallets", {
+  freelancerId:  text("freelancer_id").primaryKey(),
+  tenantId:      text("tenant_id").notNull(),
+  balance:       decimal("balance").notNull().default("0"),
+  currency:      text("currency").notNull().default("INR"),
+  updatedAt:     timestamp("updated_at", { withTimezone: true }).notNull().default(NOW),
+}, (t) => ({
+  tenantIdx: index("b2f_wallets_tenant_idx").on(t.tenantId),
+}));
+
+/** Ledger: TOPUP (+) · BOOKING (−, a fare quote paid) · REFUND (+) · ADJUSTMENT (±, by staff). */
+export const b2fWalletTxns = pgTable("b2f_wallet_txns", {
+  id:            text("id").primaryKey(),
+  tenantId:      text("tenant_id").notNull(),
+  freelancerId:  text("freelancer_id").notNull(),
+  type:          text("type").notNull(),
+  amount:        decimal("amount").notNull(),            // signed: + credit, − debit
+  balanceAfter:  decimal("balance_after").notNull(),
+  requestId:     text("request_id"),                     // BOOKING / REFUND: the booking request
+  topupId:       text("topup_id"),                       // TOPUP: the verified top-up
+  note:          text("note"),
+  createdBy:     text("created_by"),                     // staff user (TOPUP approval, REFUND, ADJUSTMENT)
+  createdAt:     timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+}, (t) => ({
+  ownerIdx: index("b2f_wallet_txns_owner_idx").on(t.freelancerId, t.createdAt),
+  requestUq: uniqueIndex("b2f_wallet_txns_request_uq").on(t.requestId, t.type),   // one payment and one refund per request
+  topupUq: uniqueIndex("b2f_wallet_txns_topup_uq").on(t.topupId),                  // a top-up credits once
+}));
+
+/** A UPI top-up waiting for (or after) staff verification. */
+export const b2fWalletTopups = pgTable("b2f_wallet_topups", {
+  id:            text("id").primaryKey(),
+  tenantId:      text("tenant_id").notNull(),
+  freelancerId:  text("freelancer_id").notNull(),
+  amount:        decimal("amount").notNull(),
+  currency:      text("currency").notNull().default("INR"),
+  transactionId: text("transaction_id").notNull(),       // UTR
+  screenshotKey: text("screenshot_key"),
+  screenshotType: text("screenshot_type"),
+  status:        text("status").notNull().default("SUBMITTED"),   // SUBMITTED · APPROVED · REJECTED
+  reviewNote:    text("review_note"),
+  reviewedBy:    text("reviewed_by"),
+  reviewedAt:    timestamp("reviewed_at", { withTimezone: true }),
+  createdAt:     timestamp("created_at", { withTimezone: true }).notNull().default(NOW),
+}, (t) => ({
+  statusIdx: index("b2f_wallet_topups_status_idx").on(t.tenantId, t.status, t.createdAt),
+  ownerIdx: index("b2f_wallet_topups_owner_idx").on(t.freelancerId, t.createdAt),
+  txnUq: uniqueIndex("b2f_wallet_topups_txn_uq").on(t.tenantId, t.transactionId),
+}));
