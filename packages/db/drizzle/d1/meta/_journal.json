@@ -92,6 +92,13 @@
       "when": 1799800000000,
       "tag": "0012_akbar_special_fares",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1799900000000,
+      "tag": "0013_b2f_wallet",
+      "breakpoints": true
     }
   ]
 }

@@ -34,6 +34,23 @@ Star Ranking · Notifications. Works on mobile (bottom bar) and laptop (sidebar)
 4. On approval the course opens and the freelancer is told (website + WhatsApp + email).
 Free courses (fee 0) open at once. Staff can also grant a course from the freelancer's page.
 
+### Wallet (UPI QR top-up, no convenience fee)
+1. **My Wallet** (`/app/wallet`): the freelancer enters an amount and gets a UPI QR for the **UPI ID in
+   Settings**, with the amount and the note "Wallet top-up ZB2F1001" filled in. Any UPI app pays straight
+   into the ZAMRA bank account, so no gateway or convenience fee applies.
+2. They enter the **UTR** and upload the **screenshot**. Each UTR can be used once (also across course payments).
+3. Staff check it against the bank statement in Admin → ZAMRA B2F → **B2F wallet & top-ups** → Approve (the
+   amount can be corrected to what reached the bank) or Reject (reason required). Approval credits the wallet once.
+4. **Fare quotes are paid from the wallet** (Settings → "Freelancers pay approved fare quotes from their
+   wallet", on by default; INR quotes): "Approve & pay" takes the fare from the balance. With too little balance
+   the quote stays open and the freelancer is asked to top up the difference.
+5. A paid fare can't be re-quoted, and the freelancer can't cancel it alone. Staff mark it Cancelled or Not
+   possible, then **Refund to wallet** on the request (once; up to the amount paid, with a reason for any deduction).
+6. Staff can **adjust** a balance (+ or −, never below zero) with a reason the freelancer sees.
+
+The balance changes only by one conditional `UPDATE … RETURNING` (`apps/api/src/lib/b2f-wallet.ts`), so it never
+goes below zero; every change is in the ledger (`b2f_wallet_txns`, migration `0013_b2f_wallet.sql`).
+
 ### Booking modes
 - **Mode 1 — central booking**: the freelancer sends customer + journey + passengers → ZAMRA quotes the
   fare → the freelancer approves → ZAMRA tickets and enters the PNR / ticket numbers. Statuses:
@@ -57,6 +74,7 @@ staff. Staff decide the level; every change is kept in the rank history and the 
 | Freelancers & ranking | Freelancer / Registration management, Star ranking, Mode 2 approval, mentor, notes, password reset |
 | Courses & classes | Course / Class management, assignments + marking, study materials (per course and general) |
 | Payment verification | Payment verification |
+| B2F wallet & top-ups | UPI top-up verification, balances, statements, adjustments (refunds are on the booking request) |
 | B2F booking requests | Ticketing / Booking management (quote, PNR, ticket no., timeline, messages) |
 | B2F customers | Customer management (every freelancer's customers, read-only) |
 | Posters & marketing | Daily fare posters, marketing materials (optional WhatsApp to all) |

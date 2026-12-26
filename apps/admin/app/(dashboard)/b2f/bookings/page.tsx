@@ -58,7 +58,7 @@ export default function BookingsPage() {
 }
 
 function BookingDesk({ id, onClose }: { id: string; onClose: () => void }) {
-  const [d, setD] = useState<{ booking: Booking; freelancer: any; events: any[] } | null>(null);
+  const [d, setD] = useState<{ booking: Booking; freelancer: any; events: any[]; wallet?: { balance: number; paid: number; refunded: number } } | null>(null);
   const [f, setF] = useState({ quotedFare: "", quoteNote: "", airline: "", pnr: "", ticketNumbers: "", message: "" });
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [busy, setBusy] = useState(false);
@@ -81,6 +81,15 @@ function BookingDesk({ id, onClose }: { id: string; onClose: () => void }) {
     if (status === "CANCELLED" || status === "REJECTED") { const why = prompt("Reason (sent to the freelancer):", f.message); if (why === null) return; body.message = why; }
     setBusy(true); setMsg({});
     try { await b2fApi(`/bookings/${id}`, "PATCH", body); setMsg({ ok: "Saved — the freelancer has been told." }); await load(); } catch (e) { setMsg({ err: (e as Error).message }); } finally { setBusy(false); }
+  }
+  async function refund() {
+    if (!d?.wallet) return;
+    const a = prompt(`Refund to ${d.freelancer.name}'s wallet (paid ${money(d.wallet.paid, "INR")}). Amount:`, String(d.wallet.paid));
+    if (a === null) return;
+    const note = d.wallet.paid !== Number(a) ? prompt("Reason for the deduction (the freelancer sees it):") ?? "" : "";
+    setBusy(true); setMsg({});
+    try { const r = await b2fApi(`/bookings/${id}/refund`, "POST", { amount: Number(a), note }); setMsg({ ok: `Refunded — wallet balance ${money(r.balance, "INR")}. The freelancer has been told.` }); await load(); }
+    catch (e) { setMsg({ err: (e as Error).message }); } finally { setBusy(false); }
   }
   if (!d) return <Modal title="Booking request" onClose={onClose}><p style={ui.muted}>{msg.err ?? "Loading…"}</p></Modal>;
   const b = d.booking;
@@ -139,6 +148,14 @@ function BookingDesk({ id, onClose }: { id: string; onClose: () => void }) {
               </div>
               {b.status === "QUOTED" && <p style={ui.muted}>Waiting for the freelancer to approve the fare. They get a reminder after 24 hours.</p>}
               {b.status === "APPROVED" && <p style={{ ...ui.text, color: "#c4b5fd" }}>The freelancer approved the fare — issue the ticket, then enter the PNR and mark it ticketed.</p>}
+              {d.wallet && d.wallet.paid > 0 && (
+                <div style={{ ...ui.text, borderTop: "1px solid #1e293b", paddingTop: 8 }}>
+                  💳 Paid <b>{money(d.wallet.paid, "INR")}</b> from the freelancer&apos;s wallet{d.wallet.refunded ? <> · refunded <b>{money(d.wallet.refunded, "INR")}</b></> : ""}. The fare can no longer be changed.
+                  {!d.wallet.refunded && (b.status === "CANCELLED" || b.status === "REJECTED") && <div style={{ marginTop: 6 }}><button style={ui.btn} disabled={busy} onClick={refund}>Refund to wallet</button></div>}
+                  {!d.wallet.refunded && !(b.status === "CANCELLED" || b.status === "REJECTED") && <div style={ui.muted}>To refund: mark it Cancelled or Not possible first.</div>}
+                </div>
+              )}
+              {d.wallet && !d.wallet.paid && b.status === "QUOTED" && <p style={ui.muted}>Freelancer wallet balance: {money(d.wallet.balance, "INR")}</p>}
             </div>
           </div>
           <div style={{ ...ui.card, background: "#0f172a" }}>

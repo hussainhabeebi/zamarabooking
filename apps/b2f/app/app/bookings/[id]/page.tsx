@@ -2,15 +2,17 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { STATUS_LABEL, api, fmtDate, fmtDateTime, money } from "../../../../lib/api";
+import { STATUS_LABEL, api, fmtDate, fmtDateTime, money, moneyExact } from "../../../../lib/api";
 import { Status } from "../../../../components/Shell";
 import type { Booking } from "../../../../components/BookingRow";
 
+type WalletInfo = { payQuotes: boolean; balance: number; paid: number; refunded: number };
 type Event = { id: string; actor: string; text: string | null; fromStatus: string | null; toStatus: string | null; createdAt: string };
 
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const [d, setD] = useState<{ booking: Booking; events: Event[] } | null>(null);
+  const [d, setD] = useState<{ booking: Booking; events: Event[]; wallet?: WalletInfo } | null>(null);
+  const [low, setLow] = useState<{ shortfall: number } | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -18,11 +20,18 @@ export default function BookingDetailPage() {
   useEffect(() => { load(); }, [load]);
   async function act(action: string) {
     if (action === "cancel" && !confirm("Cancel this booking request?")) return;
-    setBusy(true); setError("");
-    try { await api(`/api/b2f/bookings/${id}/action`, { json: { action, message } }); setMessage(""); load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    setBusy(true); setError(""); setLow(null);
+    try { await api(`/api/b2f/bookings/${id}/action`, { json: { action, message } }); setMessage(""); load(); }
+    catch (e) {
+      const data = (e as { data?: { code?: string; shortfall?: number } }).data;
+      if (data?.code === "WALLET_LOW") setLow({ shortfall: Number(data.shortfall ?? 0) });
+      setError((e as Error).message); load();
+    } finally { setBusy(false); }
   }
   if (!d) return error ? <div className="banner bad">{error}</div> : <p className="muted">Loading…</p>;
   const b = d.booking;
+  const w = d.wallet;
+  const payFromWallet = !!w?.payQuotes && b.quotedFare !== null;
   const open = ["SUBMITTED", "IN_PROGRESS", "QUOTED", "APPROVED"].includes(b.status);
   return (
     <>
@@ -38,8 +47,22 @@ export default function BookingDetailPage() {
           <div style={{ fontSize: 30, fontWeight: 800 }}>{money(b.quotedFare, b.currency)}</div>
           {b.quoteNote && <p className="small" style={{ whiteSpace: "pre-line" }}>{b.quoteNote}</p>}
           <p className="tiny muted">Fares can change until the ticket is issued. Confirm with your customer, then approve.</p>
-          <div className="row"><button className="btn accent" disabled={busy} onClick={() => act("approve")}>Approve fare — issue ticket</button><button className="btn danger" disabled={busy} onClick={() => act("cancel")}>Cancel request</button></div>
+          {payFromWallet && w && (
+            <p className="small" style={{ margin: "0 0 10px" }}>Wallet balance: <b>{moneyExact(w.balance)}</b>
+              {w.balance < Number(b.quotedFare) && <> · <span style={{ color: "#b91c1c" }}>top up {moneyExact(Number(b.quotedFare) - w.balance)} more to approve</span></>}</p>
+          )}
+          {low && <p className="small" style={{ margin: "0 0 10px" }}><Link className="btn sm" href={`/app/wallet?amount=${Math.ceil(low.shortfall)}`}>Top up {moneyExact(low.shortfall)} by UPI</Link></p>}
+          <div className="row">
+            <button className="btn accent" disabled={busy} onClick={() => { if (!payFromWallet || confirm(`Pay ${money(b.quotedFare, b.currency)} from your wallet and ask ZAMRA to issue the ticket?`)) act("approve"); }}>
+              {payFromWallet ? `Approve & pay ${money(b.quotedFare, b.currency)} from wallet` : "Approve fare — issue ticket"}</button>
+            {payFromWallet && w && w.balance < Number(b.quotedFare) && !low && <Link className="btn sm" href={`/app/wallet?amount=${Math.ceil(Number(b.quotedFare) - w.balance)}`}>Top up wallet</Link>}
+            <button className="btn danger" disabled={busy} onClick={() => act("cancel")}>Cancel request</button>
+          </div>
         </div>
+      )}
+      {!!w?.paid && (
+        <div className="banner info small">Paid {moneyExact(w.paid)} from your wallet.{w.refunded ? ` Refunded ${moneyExact(w.refunded)} to your wallet.` : ""}
+          {" "}<Link href="/app/wallet">My Wallet</Link></div>
       )}
       {b.status === "TICKETED" && (
         <div className="card" style={{ borderColor: "#bbf7d0", background: "#f0fdf4" }}>
@@ -65,7 +88,7 @@ export default function BookingDetailPage() {
           </tbody></table>
           {!!b.passengers?.length && <><h3 style={{ marginTop: 14 }}>Passenger list</h3><ul className="list">{b.passengers.map((p, i) =>
             <li key={i} className="small">{p.title} {p.firstName} {p.lastName} <span className="muted">({p.type}{p.dob ? ` · ${fmtDate(p.dob)}` : ""}{p.passport ? ` · ${p.passport}` : ""})</span></li>)}</ul></>}
-          {open && b.status !== "QUOTED" && <button className="btn danger sm" style={{ marginTop: 10 }} disabled={busy} onClick={() => act("cancel")}>Cancel request</button>}
+          {open && b.status !== "QUOTED" && !(w?.paid && !w.refunded) && <button className="btn danger sm" style={{ marginTop: 10 }} disabled={busy} onClick={() => act("cancel")}>Cancel request</button>}
         </div>
         <div className="card">
           <h2>Updates</h2>
