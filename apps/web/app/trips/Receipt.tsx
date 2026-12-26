@@ -43,7 +43,8 @@ export default function Receipt({ mode, id }: { mode: "customer" | "guest"; id?:
           <tbody>
             <tr><td style={td}>Air fare (incl. airline taxes)</td><td style={tdR}>{inr(fare, trip.currency)}</td></tr>
             {trip.serviceFee > 0 && <tr><td style={td}>Service fee</td><td style={tdR}>{inr(trip.serviceFee, trip.currency)}</td></tr>}
-            <tr><td style={{ ...td, fontWeight: 800 }}>Total paid</td><td style={{ ...tdR, fontWeight: 800 }}>{inr(trip.totalAmount, trip.currency)}</td></tr>
+            {trip.convenienceFee > 0 && <tr><td style={td}>Convenience fee (payment charges, non-refundable)</td><td style={tdR}>{inr(trip.convenienceFee, trip.currency)}</td></tr>}
+            <tr><td style={{ ...td, fontWeight: 800 }}>Total paid</td><td style={{ ...tdR, fontWeight: 800 }}>{inr(trip.totalAmount + (trip.convenienceFee ?? 0), trip.currency)}</td></tr>
             {refunds.map((r: any) => (
               <tr key={r.id}><td style={td}>Refund ({r.refundMethod === "WALLET" ? "to ZamraBooking wallet" : r.refundMethod === "NOMOD" ? "to card via Nomod" : r.refundMethod === "PHONEPE" ? "via PhonePe" : "to original payment method"}) {new Date(r.refundedAt).toLocaleDateString("en-IN")}</td><td style={tdR}>−{inr(r.refundAmount ?? 0, trip.currency)}</td></tr>
             ))}

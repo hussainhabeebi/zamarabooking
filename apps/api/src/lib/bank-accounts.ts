@@ -16,6 +16,11 @@ export const bankAccountSchema = z.object({
   currency:      z.enum(["INR", "AED", "USD", "SAR", "QAR", "OMR", "KWD", "BHD"]),
   country:       z.string().trim().max(2).toUpperCase().optional().default(""),
   instructions:  z.string().trim().max(500).optional().default(""), // e.g. "Mention your agent number as reference"
+  // UPI ID (VPA) of this account, e.g. "zamara789qr@fbl". Agencies get a scan-to-pay QR with the
+  // amount filled in; UPI to the company's own bank has no payment-gateway charge.
+  upiId:         z.string().trim().max(100)
+    .regex(/^$|^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,63}$/, "Enter a valid UPI ID, like name@bank")
+    .optional().default(""),
   active:        z.boolean().default(true),
 });
 

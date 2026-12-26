@@ -39,6 +39,7 @@ type BookingLike = {
   id: string; status: string; supplier: string | null; pnr: string | null; ticketNumbers: string[] | null;
   origin: string; destination: string; departureDate: Date | string; cabinClass?: string | null;
   totalAmount: string | number; currency: string; createdAt?: Date | string | null; flightData: unknown;
+  convenienceFee?: string | number | null;   // gateway fee paid on top of totalAmount
 };
 type PassengerLike = { firstName: string; lastName: string; passengerType: string };
 type TenantLike = { name?: string | null; primaryColor?: string | null; supportEmail?: string | null } | null | undefined;
@@ -88,7 +89,7 @@ export function eticketDocument(b: BookingLike, pax: PassengerLike[], tenant: Te
     passengers: pax.map((p, i) => ({ name: `${str(p.firstName)} ${str(p.lastName)}`.trim(), type: str(p.passengerType), ticketNumber: str(tickets[i]) || null })),
     baggage: { cabin: allowanceLabel(bag.cabin), checked: allowanceLabel(bag.checked) },
     isRefundable: fd.isRefundable === true,
-    totalAmount: Number(b.totalAmount) || 0,
+    totalAmount: (Number(b.totalAmount) || 0) + (Number(b.convenienceFee) || 0),
     currency: str(b.currency) || "INR",
   };
 }

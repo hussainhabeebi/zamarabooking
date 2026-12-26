@@ -18,6 +18,7 @@ import { CURRENCY_EVENT, readPrefCurrency, savePrefCurrency } from "../lib/curre
 import { browserTracking, isUuid } from "../lib/visitor";
 import GroupRequestPanel, { groupRequestCss } from "./GroupRequestPanel";
 import { browserKey, type GroupRequest } from "../lib/group-request";
+import { convenienceFee, readFeeConfig, type ConvenienceFeeConfig } from "../lib/convenience-fee";
 import { AED_PAYMENTS_ENABLED, convertInr, fetchFxRates, formatIn, GCC, isShownCurrency, type DisplayCurrency, type FxRates } from "../lib/fx";
 
 type Passenger = {
@@ -246,7 +247,8 @@ function getToken(): string {
 }
 
 type PayGateway = "NOMOD" | "PHONEPE";
-type PayMethod = PayGateway | "WALLET";
+// PHONEPE_PREMIUM: PhonePe with an Amex / Diners / corporate card (higher convenience fee).
+type PayMethod = PayGateway | "PHONEPE_PREMIUM" | "WALLET";
 
 export default function BookPage() {
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "https://api.zamrabooking.com";
@@ -279,10 +281,12 @@ export default function BookPage() {
   // Online payment methods switched on in Admin (Nomod: cards / AED; PhonePe: UPI, INR only).
   const [gateways, setGateways] = useState<{ NOMOD: boolean; PHONEPE: boolean; preferred: PayGateway }>({ NOMOD: true, PHONEPE: false, preferred: "PHONEPE" });
   const [payMethod, setPayMethod] = useState<PayMethod | null>(null);
+  const [feeCfg, setFeeCfg] = useState<ConvenienceFeeConfig | null>(null);
   useEffect(() => {
     fetch(`${apiUrl}/api/payments/config`, { headers: { "x-tenant-slug": "zamra" } })
       .then((r) => r.ok ? r.json() : null)
-      .then((d: { defaultGateway?: string; gateways?: Record<string, boolean> } | null) => {
+      .then((d: { defaultGateway?: string; gateways?: Record<string, boolean>; convenienceFee?: ConvenienceFeeConfig } | null) => {
+        setFeeCfg(readFeeConfig(d));
         if (!d?.gateways) return;
         const NOMOD = Boolean(d.gateways.NOMOD), PHONEPE = Boolean(d.gateways.PHONEPE);
         // PhonePe is pre-selected whenever it is available.
@@ -584,7 +588,8 @@ export default function BookPage() {
   // AED is charged through Nomod only; PhonePe and the wallet take INR.
   const phonePeUsable = gateways.PHONEPE && payCurrency === "INR";
   const gateway: PayGateway = !phonePeUsable ? "NOMOD"
-    : payMethod === "PHONEPE" || (payMethod !== "NOMOD" && gateways.preferred === "PHONEPE") || !gateways.NOMOD ? "PHONEPE" : "NOMOD";
+    : payMethod === "PHONEPE" || payMethod === "PHONEPE_PREMIUM" || (payMethod !== "NOMOD" && gateways.preferred === "PHONEPE") || !gateways.NOMOD ? "PHONEPE" : "NOMOD";
+  const feeTier = gateway === "PHONEPE" && payMethod === "PHONEPE_PREMIUM" ? "PREMIUM" as const : "STANDARD" as const;
   const amt = (inr: number) => {
     const v = inForeign ? convertInr(inr, shownCur, rates) : null;
     return v === null ? money.format(inr) : formatIn(v, shownCur);
@@ -676,7 +681,11 @@ export default function BookPage() {
   const grandTotal = (fare?.totalFare ?? 0) + ssrSum + seatSum;
   const walletUsable = WALLET_ENABLED && Boolean(token) && fare?.currency === "INR" && payCurrency === "INR" && walletBalance !== null;
   const walletCovers = walletUsable && walletBalance! >= grandTotal && grandTotal > 0;
-  const method: PayMethod = payMethod === "WALLET" && walletCovers ? "WALLET" : gateway;
+  const method: PayMethod = payMethod === "WALLET" && walletCovers ? "WALLET" : gateway === "PHONEPE" && feeTier === "PREMIUM" ? "PHONEPE_PREMIUM" : gateway;
+  // Convenience fee for online payments (the API charges the same amount); none from the wallet.
+  const feeFor = (g: PayGateway, tier: "STANDARD" | "PREMIUM") => convenienceFee(feeCfg, grandTotal, g, tier);
+  const payFee = method === "WALLET" ? 0 : feeFor(gateway, feeTier);
+  const payable = grandTotal > 0 ? grandTotal + payFee : 0;
   const onlineAvailable = phonePeUsable || gateways.NOMOD;
 
   // A new fare session invalidates the seat map and any seats picked from it.
@@ -727,7 +736,7 @@ export default function BookPage() {
     const res = await fetch(`${apiUrl}/api/payments/checkout`, {
       method:  "POST",
       headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra", "X-Checkout-Token": checkoutToken },
-      body:    JSON.stringify({ bookingId, gateway, ...(gateway === "NOMOD" && payCurrency === "AED" && aedRate ? { currency: "AED" } : {}) }),
+      body:    JSON.stringify({ bookingId, gateway, feeTier, ...(gateway === "NOMOD" && payCurrency === "AED" && aedRate ? { currency: "AED" } : {}) }),
     }).catch(() => null);
     const data = res ? await res.json().catch(() => ({})) as { paymentUrl?: string; error?: string } : {};
     if (!res?.ok || !data.paymentUrl) {
@@ -1400,13 +1409,23 @@ export default function BookPage() {
 
         {reviewing && !bookingUncertain && (() => {
           const options: { id: PayMethod; label: string; hint: string; disabled?: boolean }[] = [];
-          if (phonePeUsable) options.push({ id: "PHONEPE", label: "UPI / Cards / Net banking", hint: "Secure online payment" });
+          const feeHint = (g: PayGateway, tier: "STANDARD" | "PREMIUM") => {
+            const f = grandTotal > 0 ? feeFor(g, tier) : 0;
+            return f > 0 ? ` · Convenience fee ${amt(f)}` : "";
+          };
+          if (phonePeUsable) {
+            options.push({ id: "PHONEPE", label: "UPI / Debit card / Credit card / Net banking", hint: `Visa, Mastercard, RuPay cards${feeHint("PHONEPE", "STANDARD")}` });
+            // Amex / Diners / corporate cards cost more to accept, so they carry a higher fee.
+            if (feeCfg?.enabled && feeCfg.rates.PHONEPE.PREMIUM !== feeCfg.rates.PHONEPE.STANDARD) {
+              options.push({ id: "PHONEPE_PREMIUM", label: "Amex, Diners or corporate credit card", hint: `Secure online payment${feeHint("PHONEPE", "PREMIUM")}` });
+            }
+          }
           if (walletUsable) options.push({
             id: "WALLET", label: "ZamraBooking wallet",
-            hint: walletCovers ? `Balance ₹${walletBalance!.toLocaleString("en-IN")}` : `Balance ₹${walletBalance!.toLocaleString("en-IN")} — not enough for this fare`,
+            hint: walletCovers ? `Balance ₹${walletBalance!.toLocaleString("en-IN")}${feeCfg?.enabled ? " · No convenience fee" : ""}` : `Balance ₹${walletBalance!.toLocaleString("en-IN")} — not enough for this fare`,
             disabled: !walletCovers,
           });
-          if (gateways.NOMOD) options.push({ id: "NOMOD", label: "Card", hint: payCurrency === "AED" ? "Charged in AED · cards, Apple Pay, Google Pay" : "Credit / debit card, Apple Pay, Google Pay" });
+          if (gateways.NOMOD) options.push({ id: "NOMOD", label: "Card", hint: (payCurrency === "AED" ? "Charged in AED · cards, Apple Pay, Google Pay" : "Credit / debit card, Apple Pay, Google Pay") + feeHint("NOMOD", "STANDARD") });
           return (
             <section className="card" aria-label="Payment method">
               <h2 style={{ margin: "0 0 10px" }}>Pay with</h2>
@@ -1435,8 +1454,16 @@ export default function BookPage() {
         <div className="spacer" />
         <div className="pay">
           <div>
-            <span>Total{inForeign && grandTotal > 0 ? ` ≈ ${money.format(grandTotal)}` : ""}{chargedNote(grandTotal) ? ` · ${chargedNote(grandTotal)}` : ""}</span>
-            <b>{fare ? shownTotal(grandTotal) : "—"}</b>
+            {(() => {
+              // The fee is added once the customer is at the payment step and has a method chosen.
+              const atPay = Boolean(reviewing || pendingPayment) && !bookingUncertain;
+              const t = atPay ? payable : grandTotal;
+              return <>
+                <span>Total{inForeign && t > 0 ? ` ≈ ${money.format(t)}` : ""}{chargedNote(t) ? ` · ${chargedNote(t)}` : ""}</span>
+                <b>{fare ? shownTotal(t) : "—"}</b>
+                {atPay && payFee > 0 && <span>incl. {amt(payFee)} convenience fee</span>}
+              </>;
+            })()}
             {currencySwitch && <div className="paySwitch">{currencySwitch}</div>}
           </div>
           {/* Payment step: one generic blue PAYMENT button (no provider or wallet names). It submits

@@ -30,12 +30,13 @@ export default function RefundPolicyPage() {
               <tbody>
                 <tr><td>Airline cancellation fee</td><td>As per the airline&apos;s fare rules for your fare — shown on the booking page and in My Trips.</td></tr>
                 <tr><td>{BUSINESS.brand} service fee</td><td>Non-refundable, unless the cancellation is caused by us.</td></tr>
+                <tr><td>Convenience fee (online payment charges)</td><td>Non-refundable. Refunded only if we could not issue your ticket.</td></tr>
                 <tr><td>Non-refundable fares</td><td>Only the refundable taxes and fees the airline returns are refunded.</td></tr>
                 <tr><td>No-show</td><td>Usually only part of the taxes is refundable, as decided by the airline.</td></tr>
               </tbody>
             </table>
           </div>
-          <p>Refund amount = amount paid − airline cancellation fee − service fee. Seats, meals and baggage bought as add-ons are refunded only if the airline refunds them.</p>
+          <p>Refund amount = amount paid − airline cancellation fee − service fee − convenience fee. Seats, meals and baggage bought as add-ons are refunded only if the airline refunds them.</p>
         </> },
         { id: "changes", title: "Date, name and flight changes", body: <ul>
           <li>Date or flight changes are allowed where the fare permits. You pay the airline&apos;s change fee plus any difference in fare.</li>

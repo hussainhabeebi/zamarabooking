@@ -70,6 +70,10 @@ interface NotifyOtpMsg {
 }
 
 type BookingQueueMsg   = InitiatePaymentMsg | PaymentCapturedMsg;
+
+// What the customer actually paid: the fare total plus any gateway convenience fee
+// (bookings.convenience_fee, kept out of totalAmount so supplier and refund maths stay on the fare).
+const paidTotal = (b: { totalAmount: string; convenienceFee?: string | null }) => Number(b.totalAmount) + Number(b.convenienceFee ?? 0);
 type NotifyQueueMsg    = NotifyBookingMsg | NotifyOtpMsg;
 
 // ── Booking Queue consumer ────────────────────────────────────────
@@ -571,9 +575,9 @@ async function recordOfflinePayment(
     email: booking.contactEmail, phone: booking.contactPhone, category: "booking",
     idempotencyKey: `offline-paid-${booking.id}`,
     bookingId: booking.id, whatsappCategory: "payment",
-    whatsappTemplate: { key: "payment_received", bodyParams: [money(Number(booking.totalAmount), booking.currency), route, date, booking.pnr || booking.id.slice(0, 8).toUpperCase()] },
+    whatsappTemplate: { key: "payment_received", bodyParams: [money(paidTotal(booking), booking.currency), route, date, booking.pnr || booking.id.slice(0, 8).toUpperCase()] },
     subject: `Booking received: ${route} on ${date}`,
-    html: emailShell("We've received your booking", `<p>Thank you — your payment of <b>${escapeHtml(money(Number(booking.totalAmount), booking.currency))}</b> for ${escapeHtml(route)}${flight ? ` (${escapeHtml(flight)})` : ""} on ${escapeHtml(date)} is confirmed.</p>
+    html: emailShell("We've received your booking", `<p>Thank you — your payment of <b>${escapeHtml(money(paidTotal(booking), booking.currency))}</b> for ${escapeHtml(route)}${flight ? ` (${escapeHtml(flight)})` : ""} on ${escapeHtml(date)} is confirmed.</p>
 <p>Our team is issuing your ticket now. You'll receive the e-ticket with the airline PNR by email shortly.</p>${offline.baggageRequest ? "<p>Your additional baggage request is <b>pending</b>: it is not confirmed or charged yet. We'll contact you with the airline's price before adding it.</p>" : ""}`, { label: "View my trip", href: tripsLink }),
     whatsapp: `✅ *Booking received* — ${route} on ${date}${flight ? ` (${flight})` : ""}\nPayment confirmed. Our team is issuing your ticket; the e-ticket with your PNR will follow shortly.${offline.baggageRequest ? "\nExtra baggage request: pending — not confirmed or charged yet. We'll contact you with the airline's price." : ""}`,
   }).catch((err) => console.error(`[offline-paid] customer message ${booking.id}:`, err));
@@ -590,7 +594,7 @@ async function recordOfflinePayment(
           title: "A paid booking needs a ticket",
           body: `<p>${escapeHtml(booking.contactEmail ?? "A customer")} paid for a ${escapeHtml(label)} fare. Issue the ticket${ISSUE_ON[booking.supplier ?? ""] ?? ""}, then open the booking in Admin and click <b>Issue ticket</b> to send the e-ticket.</p>`,
           rows: [["Route", route], ["Date", date], ["Flight", flight || "—"], ["Travellers", String(booking.adultCount + booking.childCount + booking.infantCount)],
-            ["Amount paid", money(Number(booking.totalAmount), booking.currency)], ["Booking ID", booking.id]],
+            ["Amount paid", money(paidTotal(booking), booking.currency)], ["Booking ID", booking.id]],
           cta: { label: "Open in Admin", href: `https://admin.zamrabooking.com/bookings` },
         }),
       });
@@ -901,7 +905,7 @@ async function bookPaidBooking(
       }
       eticketHtml = renderItineraryHtml({
         bookingId: booking.id, pnr: finalPnr || null, status: finalStatus, bookedAt: booking.createdAt,
-        origin: booking.origin, destination: booking.destination, totalAmount: Number(booking.totalAmount), currency: booking.currency,
+        origin: booking.origin, destination: booking.destination, totalAmount: paidTotal(booking), currency: booking.currency,
         contactEmail: booking.contactEmail, contactPhone: booking.contactPhone, itinerary, docType: "eticket",
       });
     } else {
@@ -933,7 +937,7 @@ async function bookPaidBooking(
           type:         p.passengerType,
           ticketNumber: finalTickets[i],
         })),
-        totalAmount:  Number(booking.totalAmount),
+        totalAmount:  paidTotal(booking),
         currency:     booking.currency,
         brandName:    tenantRow?.name ?? "Zamra Travels",
         brandLogo:    tenantRow?.logoUrl ?? undefined,
@@ -1055,7 +1059,7 @@ async function handleNotifyBookingConfirmation(
           ["Route", `${booking.origin} → ${booking.destination}`],
           ...(dep ? [["Departure", formatDeparture(dep)] as [string, string]] : []),
           ["Travellers", passengerNames.join(", ")],
-          ["Total paid", `${booking.currency} ${Number(booking.totalAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`],
+          ["Total paid", `${booking.currency} ${paidTotal(booking).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`],
         ],
         cta: { label: "Manage my booking", href: `${WEB_URL}/trips` },
         footerNote: "Check in online 48–24 hours before departure. Arrive at the airport 3 hours before international flights.",
@@ -1077,7 +1081,7 @@ async function handleNotifyBookingConfirmation(
       destination:  fd.destination as string,
       departureTime: fd.departureTime as string,
       passengerNames,
-      totalAmount:  Number(booking.totalAmount),
+      totalAmount:  paidTotal(booking),
       currency:     booking.currency,
     });
     const depDate = fd.departureTime ? new Date(fd.departureTime as string).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -1087,7 +1091,7 @@ async function handleNotifyBookingConfirmation(
       template: {
         key: "booking_confirmation",
         bodyParams: [brandName, booking.pnr ?? "-", `${fd.origin ?? booking.origin} → ${fd.destination ?? booking.destination}`, depDate || "-",
-          passengerNames.join(", ") || "-", money(Number(booking.totalAmount), booking.currency)],
+          passengerNames.join(", ") || "-", money(paidTotal(booking), booking.currency)],
       },
     });
     if (!r.ok && r.via) console.error("WhatsApp send failed (non-fatal):", r.error);

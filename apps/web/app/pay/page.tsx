@@ -4,6 +4,7 @@
 // WhatsApp link: /pay?b=<bookingId>&t=<checkout token>.
 
 import { useEffect, useState } from "react";
+import { convenienceFee, readFeeConfig, type ConvenienceFeeConfig, type FeeTier } from "../lib/convenience-fee";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "https://api.zamrabooking.com";
 
@@ -19,11 +20,13 @@ export default function PayHeldFarePage() {
   const [busy, setBusy] = useState(false);
   const [phonePe, setPhonePe] = useState(false);
   const [nomod, setNomod] = useState(true);
+  const [feeCfg, setFeeCfg] = useState<ConvenienceFeeConfig | null>(null);
+  const [tier, setTier] = useState<FeeTier>("STANDARD");
 
   useEffect(() => {
     fetch(`${API}/api/payments/config`, { headers: { "x-tenant-slug": "zamra" } })
       .then((r) => r.ok ? r.json() : null)
-      .then((d) => { if (d?.gateways) { setPhonePe(Boolean(d.gateways.PHONEPE)); setNomod(Boolean(d.gateways.NOMOD)); } })
+      .then((d) => { setFeeCfg(readFeeConfig(d)); if (d?.gateways) { setPhonePe(Boolean(d.gateways.PHONEPE)); setNomod(Boolean(d.gateways.NOMOD)); } })
       .catch(() => {});
   }, []);
 
@@ -45,7 +48,7 @@ export default function PayHeldFarePage() {
       const res = await fetch(`${API}/api/payments/checkout`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-tenant-slug": "zamra", "X-Checkout-Token": ids.t },
-        body: JSON.stringify({ bookingId: ids.b, gateway }),
+        body: JSON.stringify({ bookingId: ids.b, gateway, feeTier: gateway === "PHONEPE" ? tier : "STANDARD" }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.paymentUrl) throw new Error(d.error ?? "The payment page couldn't open. You have not been charged.");
@@ -59,6 +62,11 @@ export default function PayHeldFarePage() {
   const money = (n: number, cur: string) => { try { return new Intl.NumberFormat("en-IN", { style: "currency", currency: cur, maximumFractionDigits: 0 }).format(n); } catch { return `${cur} ${n}`; } };
   const pax = held ? held.adultCount + held.childCount + held.infantCount : 0;
   const payable = held && held.status === "HELD" && !held.expired;
+  const phonePeOk = phonePe && held?.currency === "INR";
+  const feeOf = (g: "PHONEPE" | "NOMOD", t: FeeTier) => held ? convenienceFee(feeCfg, held.totalAmount, g, t) : 0;
+  const phonePeFee = feeOf("PHONEPE", tier);
+  const nomodFee = feeOf("NOMOD", "STANDARD");
+  const showTiers = Boolean(feeCfg?.enabled && feeCfg.rates.PHONEPE.PREMIUM !== feeCfg.rates.PHONEPE.STANDARD);
 
   return (
     <main className="page-container" style={{ maxWidth: 520, padding: "36px 16px 48px" }}>
@@ -80,6 +88,20 @@ export default function PayHeldFarePage() {
         </section>
       )}
       {error && <p role="alert" style={{ color: "#b91c1c" }}>{error}</p>}
+      {payable && phonePeOk && (
+        <section style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 16, padding: 14, margin: "0 0 12px", fontSize: 14 }}>
+          {showTiers && (["STANDARD", "PREMIUM"] as const).map((t) => (
+            <label key={t} style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 8, cursor: "pointer" }}>
+              <input type="radio" name="tier" checked={tier === t} onChange={() => setTier(t)} style={{ marginTop: 3 }} />
+              <span><b>{t === "STANDARD" ? "UPI / Debit card / Credit card / Net banking" : "Amex, Diners or corporate credit card"}</b>
+                {feeOf("PHONEPE", t) > 0 && <span style={{ color: "#64748b" }}> · Convenience fee {money(feeOf("PHONEPE", t), held.currency)}</span>}</span>
+            </label>
+          ))}
+          <div style={{ display: "flex", justifyContent: "space-between" }}><span>Fare</span><span>{money(held.totalAmount, held.currency)}</span></div>
+          {phonePeFee > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>Convenience fee (non-refundable)</span><span>{money(phonePeFee, held.currency)}</span></div>}
+          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, marginTop: 4 }}><span>Total payable</span><span>{money(held.totalAmount + phonePeFee, held.currency)}</span></div>
+        </section>
+      )}
       {payable && phonePe && held.currency === "INR" && (
         <button type="button" onClick={() => pay("PHONEPE")} disabled={busy}
           style={{ ...payButton, opacity: busy ? .7 : 1, marginBottom: 10 }}>
@@ -92,6 +114,7 @@ export default function PayHeldFarePage() {
             ? { width: "100%", height: 52, border: 0, borderRadius: 14, background: "#0D4B96", color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: busy ? .7 : 1 }
             : { ...payButton, opacity: busy ? .7 : 1 }}>
           {busy ? "Opening payment…" : phonePe && held.currency === "INR" ? "Pay by card" : "PAYMENT"}
+          {!busy && nomodFee > 0 ? ` · ${money(held.totalAmount + nomodFee, held.currency)} incl. fee` : ""}
         </button>
       )}
       <p style={{ marginTop: 18 }}><a href="/" style={{ color: "#0D4B96", fontWeight: 700, textDecoration: "none" }}>← Search flights</a></p>

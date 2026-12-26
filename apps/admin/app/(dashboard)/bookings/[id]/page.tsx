@@ -179,7 +179,11 @@ export default function BookingDetailPage() {
           </Card>
           <Card title="Amounts">
             <Row k="Supplier fare" v={money(b.baseFare, b.currency)} /><Row k="Markup" v={money(b.markup, b.currency)} />
-            <Row k="Total charged" v={money(b.totalAmount, b.currency)} />
+            {Number(b.convenienceFee ?? 0) > 0 ? <>
+              <Row k="Fare total" v={money(b.totalAmount, b.currency)} />
+              <Row k="Convenience fee (customer paid, non-refundable)" v={money(b.convenienceFee, b.currency)} />
+              <Row k="Total charged" v={money(Number(b.totalAmount) + Number(b.convenienceFee), b.currency)} />
+            </> : <Row k="Total charged" v={money(b.totalAmount, b.currency)} />}
           </Card>
           <Card title="Customer">
             <Row k="Account" v={data.customer ? `${data.customer.name ?? ""} (${data.customer.email ?? ""})` : "Guest"} />
