@@ -16,6 +16,7 @@ import { RAZORPAY_ENABLED, nomodEnabled } from "../lib/payment-gateway.js";
 import { convertAmount, getAedRate } from "../lib/fx.js";
 import { createPhonePeOrder, getPhonePeToken, phonePeEnabled, phonePeMerchantOrderId, resolvePhonePeConfig } from "../lib/phonepe.js";
 import { settlePhonePePayment } from "../lib/phonepe-settle.js";
+import { convenienceFeeFor, gatewayRatePct, publicConvenienceFee, resolveConvenienceFee } from "../lib/convenience-fee.js";
 
 export const paymentRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -56,6 +57,8 @@ paymentRoutes.get("/config", async (c) => {
     defaultGateway: preferred, gateways: configured,
     // Card payments can be made in INR, or in AED at the admin-set rate (INR per 1 AED).
     currencies: { INR: true, AED: Boolean(nomodConfigured && aedRate) }, aedRate,
+    // Website customers pay the gateway's charge as a convenience fee (lib/convenience-fee.ts).
+    convenienceFee: publicConvenienceFee(resolveConvenienceFee(settings)),
   });
 });
 
@@ -65,10 +68,13 @@ const checkoutSchema = z.object({
   bookingId: z.string(),
   gateway:   z.enum(["RAZORPAY", "NOMOD", "PHONEPE"]).default("NOMOD"),
   currency:  z.enum(["INR", "AED", "USD"]).optional(),
+  // Which card / method the customer said they will pay with; sets the convenience fee.
+  // STANDARD: UPI, debit, Visa / Mastercard / RuPay credit, net banking. PREMIUM: Amex, Diners, corporate cards.
+  feeTier:   z.enum(["STANDARD", "PREMIUM"]).default("STANDARD"),
 });
 
 paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) => {
-  const { bookingId, gateway, currency } = c.req.valid("json");
+  const { bookingId, gateway, currency, feeTier } = c.req.valid("json");
   if (c.get("userRole") === "CHECKOUT" && c.get("checkoutBookingId") !== bookingId) {
     throw new HTTPException(403, { message: "Checkout session does not match this booking" });
   }
@@ -85,6 +91,8 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
       contactPhone: bookings.contactPhone,
       heldUntil:   bookings.heldUntil,
       flightData: bookings.flightData,
+      channel:    bookings.channel,
+      agentId:    bookings.agentId,
     })
     .from(bookings)
     .where(and(eq(bookings.id, bookingId), eq(bookings.tenantId, tenantId)))
@@ -105,13 +113,28 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
   // booking itself stays in its own currency). Never send one currency's amount
   // labelled as another.
   const aedRate    = cur === booking.currency ? null : await getAedRate(c.env, tenantId, c.executionCtx);
-  const converted  = convertAmount(parseFloat(booking.totalAmount), booking.currency, cur, aedRate);
+  // Convenience fee (customers on the website or WhatsApp; agents never pay it), in the booking's currency.
+  // booking.totalAmount stays the fare: the fee is kept in bookings.convenience_fee.
+  const feeSettings = resolveConvenienceFee(settings);
+  const feeRatePct  = gatewayRatePct(feeSettings, gateway, feeTier);
+  const convenienceFee = feeSettings.enabled && !booking.agentId && booking.channel !== "B2B_PORTAL"
+    ? convenienceFeeFor(parseFloat(booking.totalAmount), feeRatePct, feeSettings) : 0;
+  const feeRecord  = convenienceFee > 0 ? { convenienceFee: { amount: convenienceFee, currency: booking.currency, ratePct: feeRatePct, tier: feeTier, gstPct: feeSettings.coverGst ? feeSettings.gstPct : 0 } } : {};
+  // The price lock is taken once per booking, so the fee recorded with it is the one charged.
+  // (No fee: the column already holds its default of 0.)
+  const recordFee  = async () => {
+    if (convenienceFee <= 0) return;
+    await db.update(bookings)
+      .set({ convenienceFee: convenienceFee.toFixed(2), updatedAt: new Date() })
+      .where(and(eq(bookings.id, bookingId), eq(bookings.tenantId, tenantId)));
+  };
+  const converted  = convertAmount(parseFloat(booking.totalAmount) + convenienceFee, booking.currency, cur, aedRate);
   if (converted === null) {
     throw new HTTPException(400, { message: `Payment in ${cur} isn't available for this booking. Please pay in ${booking.currency}.` });
   }
   const amountFull = converted;
   const fx = cur === booking.currency ? undefined
-    : { bookingAmount: Number(booking.totalAmount), bookingCurrency: booking.currency, rate: aedRate, rateUnit: `${booking.currency} per 1 ${cur}` };
+    : { bookingAmount: Number(booking.totalAmount) + convenienceFee, bookingCurrency: booking.currency, rate: aedRate, rateUnit: `${booking.currency} per 1 ${cur}` };
 
   if (gateway === "RAZORPAY" && !RAZORPAY_ENABLED) {
     throw new HTTPException(400, { message: "Razorpay is disabled; pay with Nomod" });
@@ -128,6 +151,7 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
     // Create Razorpay order (paise for INR, fils for AED)
     const amountMinor = Math.round(amountFull * 100);
     await freezeBookingPrice(db, tenantId, booking);
+    await recordFee();
     const orderRes = await fetch("https://api.razorpay.com/v1/orders", {
       method:  "POST",
       headers: {
@@ -158,6 +182,7 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
       amount:         String(amountFull),
       currency:       cur as "INR" | "AED" | "USD",
       status:         "PENDING",
+      ...(convenienceFee > 0 ? { gatewayResponse: feeRecord } : {}),
     });
 
     return c.json({ orderId: order.id, keyId, amount: order.amount, currency: order.currency });
@@ -181,6 +206,7 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
     const reusable=existing.find(p=>Number(p.amount)===amountFull&&p.currency===cur&&typeof (p.gatewayResponse as any)?.linkUrl==="string");
     if(reusable)return c.json({paymentUrl:(reusable.gatewayResponse as any).linkUrl,orderId:reusable.gatewayOrderId,amount:amountFull,currency:cur});
     await freezeBookingPrice(db, tenantId, booking);
+    await recordFee();
     const linkRes = await fetch("https://api.nomod.com/v1/links", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-API-KEY": apiKey },
@@ -216,10 +242,11 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
       amount: String(amountFull),
       currency: cur as "INR" | "AED" | "USD",
       status: "PENDING",
-      gatewayResponse: { linkId: link.id, linkUrl: link.url, ...(fx ? { fx } : {}) },
+      paymentMethod: feeTier === "PREMIUM" ? "premium_card" : null,
+      gatewayResponse: { linkId: link.id, linkUrl: link.url, ...(fx ? { fx } : {}), ...feeRecord },
     });
 
-    return c.json({ paymentUrl: link.url, orderId: link.id, amount: Number(link.amount ?? amount), currency: link.currency ?? cur, ...(fx ? { fx } : {}) });
+    return c.json({ paymentUrl: link.url, orderId: link.id, amount: Number(link.amount ?? amount), currency: link.currency ?? cur, convenienceFee, ...(fx ? { fx } : {}) });
   }
 
   if (gateway === "PHONEPE") {
@@ -247,6 +274,7 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
     const redirectUrl = `https://zamrabooking.com/checkout/payment-result?bookingId=${encodeURIComponent(bookingId)}&token=${encodeURIComponent(checkoutToken)}&gateway=phonepe`;
     const merchantOrderId = phonePeMerchantOrderId(bookingId);
     await freezeBookingPrice(db, tenantId, booking);
+    await recordFee();
     let order: { orderId: string; redirectUrl: string; expireAt?: number };
     try {
       const token = await getPhonePeToken(config, c.env.TENANT_CACHE_KV);
@@ -264,10 +292,11 @@ paymentRoutes.post("/checkout", zValidator("json", checkoutSchema), async (c) =>
       amount: String(amountFull),
       currency: "INR",
       status: "PENDING",
-      gatewayResponse: { phonePeOrderId: order.orderId, redirectUrl: order.redirectUrl, expireAt: order.expireAt ?? Date.now() + 20 * 60_000 },
+      paymentMethod: feeTier === "PREMIUM" ? "premium_card" : null,
+      gatewayResponse: { phonePeOrderId: order.orderId, redirectUrl: order.redirectUrl, expireAt: order.expireAt ?? Date.now() + 20 * 60_000, ...feeRecord },
     });
 
-    return c.json({ paymentUrl: order.redirectUrl, orderId: merchantOrderId, amount: amountFull, currency: "INR" });
+    return c.json({ paymentUrl: order.redirectUrl, orderId: merchantOrderId, amount: amountFull, currency: "INR", convenienceFee });
   }
 
   throw new HTTPException(400, { message: "Unsupported gateway" });

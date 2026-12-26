@@ -38,6 +38,7 @@ export default function TermsPage() {
             <li>Prices are shown in Indian Rupees (INR) unless another currency is clearly shown. They include the airline or hotel fare, applicable taxes and our service fee.</li>
             <li>Fares are dynamic and are guaranteed only once the booking is ticketed. Seat, meal and baggage add-ons are charged at the price shown when you select them.</li>
             <li>Payments are processed securely by our payment partners. We do not see or store your full card details.</li>
+            <li>A convenience fee for online payment charges is added at checkout and shown separately before you pay. It depends on the payment method (for example, Amex, Diners and corporate credit cards carry a higher fee). Paying from your {BUSINESS.brand} wallet has no convenience fee.</li>
             <li>For &quot;hold now, pay later&quot; fares, the hold is released by the airline if payment is not completed before the time shown.</li>
             <li>If a payment is debited but the booking cannot be confirmed, the full amount is refunded to the original payment method.</li>
           </ul>
@@ -47,7 +48,7 @@ export default function TermsPage() {
           <p>Changes and cancellations follow the fare rules of the airline or hotel and our <a href="/refund-policy">Cancellation &amp; Refund Policy</a>. In summary:</p>
           <ul>
             <li>Cancellation and change charges are set by the service provider and are shown to you before you confirm.</li>
-            <li>Our service fee is non-refundable unless the cancellation is caused by us.</li>
+            <li>Our service fee is non-refundable unless the cancellation is caused by us. The convenience fee is non-refundable.</li>
             <li>Refunds are made after the service provider refunds us, to your {BUSINESS.brand} wallet or the original payment method.</li>
           </ul>
         </> },

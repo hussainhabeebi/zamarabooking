@@ -24,6 +24,7 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { FOREIGN_CURRENCIES, getFx, getFxSettings, readAutoRates, refreshAutoRates, saveFxSettings, type FxSettings } from "../../lib/fx.js";
 import { DEFAULT_TEMPLATES } from "../../lib/whatsapp-cloud.js";
 import { getAdsSettings, saveAdsSettings } from "../../lib/ads-tracking.js";
+import { resolveConvenienceFee } from "../../lib/convenience-fee.js";
 
 export const settingsAdminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -74,6 +75,15 @@ const paymentsSchema = z.object({
     webhookPassword: z.string().optional(),
   }).optional(),
   defaultGateway: z.enum(["RAZORPAY", "NOMOD", "PHONEPE"]).default("PHONEPE"),
+  // Gateway charge passed to website customers (lib/convenience-fee.ts). Agents never pay it.
+  convenienceFee: z.object({
+    enabled:  z.boolean(),
+    gstPct:   z.number().min(0).max(50),
+    coverGst: z.boolean(),
+    grossUp:  z.boolean(),
+    phonepe:  z.object({ standardPct: z.number().min(0).max(10), premiumPct: z.number().min(0).max(10) }),
+    nomod:    z.object({ pct: z.number().min(0).max(10) }),
+  }).optional(),
 });
 
 const PHONEPE_DEFAULTS = { enabled: true, clientId: "", clientSecret: "", clientVersion: "1", environment: "production", webhookUsername: "", webhookPassword: "" };
@@ -87,12 +97,14 @@ settingsAdminRoutes.get("/payments", async (c) => {
       nomod: { enabled: true, apiKey: "", apiSecret: "", webhookSecret: "", environment: "production", allowTabby: true, allowTamara: true, configured: false },
       phonepe: { ...PHONEPE_DEFAULTS, configured: Boolean(resolvePhonePeConfig(c.env, null)), secretsFromWorker: Boolean(c.env.PHONEPE_CLIENT_ID) },
       defaultGateway: "PHONEPE",
+      convenienceFee: resolveConvenienceFee(null),
     });
   }
 
   // Never send stored secret values back to the browser.
   return c.json({
     ...saved,
+    convenienceFee: resolveConvenienceFee(saved),
     razorpay: {
       ...saved.razorpay,
       keySecret: "",
@@ -158,6 +170,7 @@ settingsAdminRoutes.put("/payments", zValidator("json", paymentsSchema), async (
       webhookUsername: body.phonepe.webhookUsername || (existing as any)?.phonepe?.webhookUsername,
       webhookPassword: body.phonepe.webhookPassword || (existing as any)?.phonepe?.webhookPassword,
     } : (existing as any)?.phonepe,
+    convenienceFee: body.convenienceFee ?? (existing as any)?.convenienceFee,
   };
   // Razorpay no longer accepts new payments.
   if (!RAZORPAY_ENABLED) {

@@ -196,6 +196,7 @@ export interface CancellationQuote {
   currency: string;
   amountPaid: number;       // customer paid (fare + service fee)
   serviceFee: number;       // our markup, non-refundable
+  convenienceFee: number;   // payment gateway fee paid on top of amountPaid, non-refundable
   supplierFare: number;     // what TripJack was paid
   supplierCharges: number;  // airline + TripJack cancellation charges
   refundAmount: number;     // what the customer gets back
@@ -239,6 +240,7 @@ export function buildQuote(booking: Booking, parsed: { charges: number; refund: 
   const refundAmount = roundMoney(Math.min(Math.max(parsed.refund, 0), supplierFare));
   return {
     bookingId: booking.id, currency: booking.currency, amountPaid, serviceFee, supplierFare,
+    convenienceFee: Number(booking.convenienceFee ?? 0),
     supplierCharges: roundMoney(parsed.charges), refundAmount, refundMethod, refundTo: REFUND_METHOD_LABEL[refundMethod],
     createdAt: new Date().toISOString(),
   };
@@ -422,6 +424,8 @@ export function publicTrip(trip: NonNullable<Awaited<ReturnType<typeof loadTrip>
     origin: b.origin, destination: b.destination, departureDate: b.departureDate,
     tripType: b.tripType, cabinClass: b.cabinClass, currency: b.currency,
     totalAmount: Number(b.totalAmount), serviceFee: Number(b.markup ?? 0),
+    // Gateway convenience fee, paid on top of totalAmount (bookings.convenience_fee).
+    convenienceFee: Number(b.convenienceFee ?? 0),
     contactEmail: b.contactEmail, contactPhone: b.contactPhone, createdAt: b.createdAt,
     passengers: trip.passengers,
     payments: trip.payments.map(({ gatewayPaymentId: _internal, ...p }) => ({ ...p, amount: Number(p.amount) })),

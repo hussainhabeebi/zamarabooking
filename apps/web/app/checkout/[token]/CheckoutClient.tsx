@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { convenienceFee, readFeeConfig, type ConvenienceFeeConfig, type FeeTier } from "../../lib/convenience-fee";
 
 declare global {
   interface Window {
@@ -35,15 +36,18 @@ export default function CheckoutClient({
   const [state,    setState]    = useState<PaymentState>("idle");
   const [error,    setError]    = useState<string | null>(null);
   const [pnr,      setPnr]      = useState<string | null>(null);
+  const [feeCfg,   setFeeCfg]   = useState<ConvenienceFeeConfig | null>(null);
+  const [tier,     setTier]     = useState<FeeTier>("STANDARD");
   useEffect(() => {
     fetch(`${API}/api/payments/config`, {
       headers: { "x-tenant-slug": TENANT, "X-Checkout-Token": token },
     })
       .then(async (res) => {
         if (!res.ok) throw new Error("Unable to load payment methods");
-        return res.json() as Promise<{ defaultGateway: Gateway | null; gateways: Record<Gateway, boolean> }>;
+        return res.json() as Promise<{ defaultGateway: Gateway | null; gateways: Record<Gateway, boolean>; convenienceFee?: ConvenienceFeeConfig }>;
       })
       .then((config) => {
+        setFeeCfg(readFeeConfig(config));
         // PhonePe takes INR only.
         const gateways = { ...config.gateways, PHONEPE: Boolean(config.gateways.PHONEPE) && currency === "INR" };
         setAvailable(gateways);
@@ -87,7 +91,7 @@ export default function CheckoutClient({
           "x-tenant-slug":  TENANT,
           "X-Checkout-Token": token,
         },
-        body: JSON.stringify({ bookingId, gateway, currency }),
+        body: JSON.stringify({ bookingId, gateway, currency, feeTier: gateway === "PHONEPE" ? tier : "STANDARD" }),
       });
 
       if (!orderRes.ok) {
@@ -233,6 +237,13 @@ export default function CheckoutClient({
 
   const isProcessing = state === "creating" || state === "paying" || state === "polling";
 
+  // Convenience fee for the chosen gateway (the API charges the same amount).
+  const fare = parseFloat(totalAmount);
+  const feeTier: FeeTier = gateway === "PHONEPE" ? tier : "STANDARD";
+  const fee = gateway === "RAZORPAY" ? 0 : convenienceFee(feeCfg, fare, gateway, feeTier);
+  const showTiers = gateway === "PHONEPE" && Boolean(feeCfg?.enabled && feeCfg.rates.PHONEPE.PREMIUM !== feeCfg.rates.PHONEPE.STANDARD);
+  const fmt = (n: number) => `${currencySymbol}${n.toLocaleString("en-IN")}`;
+
   return (
     <div style={card}>
       <div style={{ fontSize: 12, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase",
@@ -265,6 +276,28 @@ export default function CheckoutClient({
         </div>
       )}
 
+      {showTiers && (
+        <div style={{ display: "grid", gap: 8, marginBottom: 16, fontSize: 13 }}>
+          {(["STANDARD", "PREMIUM"] as const).map((t) => {
+            const f = convenienceFee(feeCfg, fare, "PHONEPE", t);
+            return (
+              <label key={t} style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
+                <input type="radio" name="feeTier" checked={tier === t} onChange={() => setTier(t)} style={{ marginTop: 2 }} />
+                <span><b>{t === "STANDARD" ? "UPI / Debit card / Credit card / Net banking" : "Amex, Diners or corporate credit card"}</b>
+                  {f > 0 && <span style={{ color: "#64748b" }}> · Convenience fee {fmt(f)}</span>}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+
+      {fee > 0 && (
+        <div style={{ fontSize: 13, color: "#475569", marginBottom: 8, display: "grid", gap: 4 }}>
+          <div style={{ display: "flex", justifyContent: "space-between" }}><span>Fare</span><span>{fmt(fare)}</span></div>
+          <div style={{ display: "flex", justifyContent: "space-between" }}><span>Convenience fee (non-refundable)</span><span>{fmt(fee)}</span></div>
+        </div>
+      )}
+
       {/* Summary line */}
       <div style={{
         background: "#F8FAFC", borderRadius: 8, padding: "12px 16px",
@@ -273,7 +306,7 @@ export default function CheckoutClient({
       }}>
         <span style={{ fontSize: 14, color: "#64748b" }}>Total payable</span>
         <span style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
-          {currencySymbol}{parseFloat(totalAmount).toLocaleString("en-IN")}
+          {fmt(fare + fee)}
           <span style={{ fontSize: 12, fontWeight: 400, color: "#94a3b8", marginLeft: 6 }}>{currency}</span>
         </span>
       </div>
@@ -295,7 +328,7 @@ export default function CheckoutClient({
         {state === "creating" ? "Creating order…"
           : state === "paying"   ? "Opening payment…"
           : state === "polling"  ? "Confirming payment…"
-          : `Pay now · ${currencySymbol}${parseFloat(totalAmount).toLocaleString("en-IN")}`}
+          : `Pay now · ${fmt(fare + fee)}`}
       </button>
 
       <p style={{ fontSize: 12, color: "#94a3b8", textAlign: "center", margin: "12px 0 0" }}>

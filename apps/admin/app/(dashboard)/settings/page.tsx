@@ -80,6 +80,7 @@ function PaymentSettings() {
     razorpay: { enabled: false, keyId: "", keySecret: "", webhookSecret: "" },
     nomod:    { enabled: true, apiKey: "", apiSecret: "", webhookSecret: "", environment: "production" as "sandbox" | "production", allowTabby: true, allowTamara: true, configured: false, aedRate: null as number | null },
     phonepe:  { enabled: true, clientId: "", clientSecret: "", clientVersion: "1", environment: "production" as "sandbox" | "production", webhookUsername: "", webhookPassword: "", configured: false, secretsFromWorker: false },
+    convenienceFee: { enabled: true, gstPct: 18, coverGst: true, grossUp: true, phonepe: { standardPct: 1.99, premiumPct: 2.94 }, nomod: { pct: 0 } },
   });
 
   useEffect(() => {
@@ -142,6 +143,16 @@ function PaymentSettings() {
     }
   }
   const setPe = (patch: Partial<typeof s.phonepe>) => setS((p) => ({ ...p, phonepe: { ...p.phonepe, ...patch } }));
+  const fee = s.convenienceFee;
+  const setFee = (patch: Partial<typeof s.convenienceFee>) => setS((p) => ({ ...p, convenienceFee: { ...p.convenienceFee, ...patch } }));
+  const pctIn = (v: string) => { const n = Number(v); return v === "" || !Number.isFinite(n) ? 0 : Math.min(Math.max(n, 0), 10); };
+  // Same formula as the API (apps/api/src/lib/convenience-fee.ts): fee on a ₹10,000 fare.
+  const feeExample = (ratePct: number) => {
+    const eff = (ratePct / 100) * (fee.coverGst ? 1 + fee.gstPct / 100 : 1);
+    if (!(ratePct > 0) || eff >= 0.5) return 0;
+    const raw = fee.grossUp ? 10000 / (1 - eff) - 10000 : 10000 * eff;
+    return Math.ceil(Math.round(raw * 1000) / 1000);
+  };
 
   if (loading) return <div style={{ color: "#64748b", fontSize: 13 }}>Loading…</div>;
 
@@ -272,6 +283,50 @@ function PaymentSettings() {
               </button>
               {phonePeStatus === "connected" && <span style={{ color: "#4ade80", fontSize: 13 }}>✓ Connected</span>}
               {phonePeStatus === "failed" && <span style={{ color: "#f87171", fontSize: 13 }}>✗ Connection failed</span>}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Convenience fee */}
+      <div style={{ background: "#0f172a", borderRadius: 10, padding: 16, marginBottom: 16 }}>
+        <Toggle label="Customer convenience fee" description="Website customers pay the payment gateway's charge at checkout. Agents never pay it."
+          checked={fee.enabled} onChange={(v) => setFee({ enabled: v })} color="#0D4B96" />
+        {fee.enabled && (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <div>
+                <Label>PhonePe: UPI, debit cards, Visa / Mastercard / RuPay credit cards, net banking (%)</Label>
+                <input type="number" step="0.01" min={0} max={10} value={fee.phonepe.standardPct}
+                  onChange={(e) => setFee({ phonepe: { ...fee.phonepe, standardPct: pctIn(e.target.value) } })} style={inputStyle} />
+                <Hint>₹10,000 fare → fee ₹{feeExample(fee.phonepe.standardPct).toLocaleString("en-IN")}</Hint>
+              </div>
+              <div>
+                <Label>PhonePe: Amex, Diners and corporate credit cards (%)</Label>
+                <input type="number" step="0.01" min={0} max={10} value={fee.phonepe.premiumPct}
+                  onChange={(e) => setFee({ phonepe: { ...fee.phonepe, premiumPct: pctIn(e.target.value) } })} style={inputStyle} />
+                <Hint>₹10,000 fare → fee ₹{feeExample(fee.phonepe.premiumPct).toLocaleString("en-IN")}</Hint>
+              </div>
+              <div>
+                <Label>Nomod: all payments (%)</Label>
+                <input type="number" step="0.01" min={0} max={10} value={fee.nomod.pct}
+                  onChange={(e) => setFee({ nomod: { pct: pctIn(e.target.value) } })} style={inputStyle} />
+                <Hint>0 = no fee on Nomod payments.{fee.nomod.pct > 0 ? ` ₹10,000 fare → fee ₹${feeExample(fee.nomod.pct).toLocaleString("en-IN")}` : ""}</Hint>
+              </div>
+              <div>
+                <Label>GST the gateway adds on its fee (%)</Label>
+                <input type="number" step="0.01" min={0} max={50} value={fee.gstPct}
+                  onChange={(e) => { const n = Number(e.target.value); setFee({ gstPct: Number.isFinite(n) ? Math.min(Math.max(n, 0), 50) : 0 }); }} style={inputStyle} />
+              </div>
+              <div style={{ gridColumn: "span 2", display: "grid", gap: 6 }}>
+                <label style={checkStyle}><input type="checkbox" checked={fee.coverGst} onChange={(e) => setFee({ coverGst: e.target.checked })} /> Include the gateway&apos;s GST in the fee</label>
+                <label style={checkStyle}><input type="checkbox" checked={fee.grossUp} onChange={(e) => setFee({ grossUp: e.target.checked })} /> Cover the full deduction (the gateway also charges on the fee itself)</label>
+                <Hint>
+                  The fee is shown as a separate line at checkout and on the receipt, and is not refunded on cancellations.
+                  If a booking can&apos;t be ticketed, the automatic refund returns the whole payment, fee included.
+                  Customers choose &quot;Amex / Diners / corporate card&quot; themselves before paying, so a customer who picks the standard option and then pays with one of those cards pays the lower fee.
+                </Hint>
+              </div>
             </div>
           </>
         )}
