@@ -4,7 +4,7 @@ import GroupFaresList from "./GroupFaresList";
 export const metadata: Metadata = {
   alternates: { canonical: "/group-fares" },
   title: "Group fares | ZamraBooking",
-  description: "Special group fares on selected flights from ZamraBooking. See the price and seats left, then book online.",
+  description: "Special group fares on selected flights from ZamraBooking. See the price and availability, then book online.",
 };
 
 export default function GroupFaresPage() {
