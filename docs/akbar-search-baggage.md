@@ -89,6 +89,7 @@ Flights with different allowances are shown per flight (`VARIES`), never merged.
 
   It **never includes the price**, so another fare option, flight, date or class is never served from it. Only `CONFIRMED` answers are stored there.
 - **Failures:** every SSR call is logged in Admin → API logs (`supplier_exchanges`). Any failure means `UNKNOWN`. The page keeps the search's text, and booking is unaffected.
+- **One retry:** a failed call (timeout / error) returns `UNKNOWN` with `retry: true` and is **not** cached. `EXPIRED` (asked before the search was saved) is not cached either. For either, the results page asks once more about 3 seconds later, never more than once per fare. An `UNKNOWN` that is Akbar's own answer is cached for the search (30 minutes) and not asked again.
 - **Off on the API** (or the API without the feature) means the first answer is `enabled:false` (or 404), and the page never asks again.
 
 ## API hits per minute (for Akbar)
