@@ -18,7 +18,7 @@ export function RouteLine({ f }: { f: Pick<GroupFare, "origin" | "destination" |
 
 export function seatsClass(f: Pick<GroupFare, "seatsLeft" | "minPax">) {
   if (f.seatsLeft < Math.max(1, f.minPax)) return `${styles.seats} ${styles.seatsOut}`;
-  return f.seatsLeft <= 9 ? `${styles.seats} ${styles.seatsLow}` : styles.seats;
+  return styles.seats;
 }
 
 export function GroupFaresHero({ children }: { children?: React.ReactNode }) {

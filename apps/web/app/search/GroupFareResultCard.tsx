@@ -9,13 +9,11 @@ const CABIN: Record<string, string> = { ECONOMY: "Economy", PREMIUM_ECONOMY: "Pr
 
 export default function GroupFareResultCard({ fare, sameFlightAsAbove, payCurrency }: { fare: SearchGroupFare; sameFlightAsAbove?: boolean; payCurrency?: string | null }) {
   const travellers = fare.quote.pax.adults + fare.quote.pax.children + fare.quote.pax.infants;
-  const low = fare.seatsLeft <= 9;
   return (
     <article className={`${styles.card} ${sameFlightAsAbove ? styles.attached : ""}`} aria-label={`Special Group Fare ${fare.airlineName} ${fare.flightNumber}`}>
       <div className={styles.head}>
         <span className={styles.badge}>★ Special Group Fare</span>
         {sameFlightAsAbove && <span className={styles.note}>Same flight as above, from our reserved seats</span>}
-        <span className={`${styles.seats} ${low ? styles.seatsLow : ""}`}>{low ? `Only ${fare.seatsLeft} seat${fare.seatsLeft === 1 ? "" : "s"} left` : `${fare.seatsLeft} seats left`}</span>
       </div>
       <div className={styles.body}>
         <div className={styles.airline}>

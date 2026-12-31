@@ -30,5 +30,5 @@ export function saleEnds(iso: string | null) {
 
 export function seatsText(f: Pick<GroupFare, "seatsLeft" | "minPax">) {
   if (f.seatsLeft < Math.max(1, f.minPax)) return "Sold out";
-  return f.seatsLeft <= 9 ? `Only ${f.seatsLeft} seat${f.seatsLeft === 1 ? "" : "s"} left` : `${f.seatsLeft} seats left`;
+  return "Seats available";   // the number of seats is not shown (client's request)
 }
