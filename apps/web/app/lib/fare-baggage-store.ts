@@ -1,6 +1,8 @@
 // Confirmed baggage for Akbar fares on the results page, from /api/fare-baggage (the API asks Akbar's free
 // SSR, within strict limits — apps/api/src/lib/akbar-search-baggage.ts). Off on the API → the first answer
 // says enabled:false and this page never asks again. Any failure leaves the server-rendered text.
+// A failed call (retry: true) or EXPIRED (the search may still be being saved) is asked once more, a few
+// seconds later — never more than once per fare.
 
 import { API } from "./customer-api";
 import type { StructuredBaggage } from "./baggage";
@@ -9,10 +11,14 @@ export type FareBaggage = {
   status: "SEARCH" | "CONFIRMED" | "VARIES" | "UNKNOWN" | "BUSY" | "EXPIRED" | "INVALID";
   baggage?: StructuredBaggage;
   segments?: { airline: string; checked: string; cabin: string; checkedStatus: string; cabinStatus: string }[];
+  retry?: boolean;
 };
 type Pax = { adults: number; children: number; infants: number };
 
 const MAX_PER_REQUEST = 6;
+export const RETRY_AFTER_MS = 3000;
+const retried = new Set<string>();
+const retryTimers = new Set<ReturnType<typeof setTimeout>>();
 const results = new Map<string, FareBaggage>();
 const asked = new Set<string>();
 const listeners = new Set<() => void>();
@@ -48,6 +54,16 @@ async function flush(fetcher: typeof fetch) {
       for (const [id, v] of Object.entries(d.fares ?? {})) {
         results.set(id, v);
         if (v.status === "BUSY") asked.delete(id);   // may be asked again when the customer opens the card
+        if ((v.retry || v.status === "EXPIRED") && !retried.has(id)) {
+          // Failed call, or asked before the search was saved: once more, a little later.
+          retried.add(id);
+          asked.delete(id);
+          const pax = batch.find((b) => b.id === id)?.pax;
+          if (pax) {
+            const t = setTimeout(() => { retryTimers.delete(t); requestBaggage(id, pax, fetcher); }, RETRY_AFTER_MS);
+            retryTimers.add(t);
+          }
+        }
       }
       notify();
     } catch { /* keep the page as it is */ }
@@ -55,4 +71,7 @@ async function flush(fetcher: typeof fetch) {
 }
 
 /** For tests. */
-export function resetBaggageStore() { results.clear(); asked.clear(); queue = []; disabled = false; if (timer) clearTimeout(timer); timer = null; }
+export function resetBaggageStore() {
+  results.clear(); asked.clear(); retried.clear(); queue = []; disabled = false; if (timer) clearTimeout(timer); timer = null;
+  retryTimers.forEach(clearTimeout); retryTimers.clear();
+}

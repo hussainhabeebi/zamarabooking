@@ -156,15 +156,19 @@ test("the minute limit and concurrency are respected; over the limit → BUSY, n
   assert.ok(x.peak() <= 2);
 });
 
-test("SSR failures and unusable answers give UNKNOWN (and are not asked again for that search)", async () => {
+test("unusable answers give UNKNOWN and are not asked again; a failed call (timeout) may be asked once more", async () => {
   const e = env([fare("6E|1"), fare("6E|2")]);
-  const x = deps((t) => { if (t.index === "6E|1") throw new Error("timeout"); return S.storeExpired; });
+  let fail = true;
+  const x = deps((t) => { if (t.index === "6E|1" && fail) throw new Error("timeout"); return t.index === "6E|1" ? S.indigoDirect : S.storeExpired; });
   const out = await searchBaggage(e, null as any, T, ["AK|TUI-1|6E|1", "AK|TUI-1|6E|2"], PAX, ON, x.d);
-  assert.deepEqual([out["AK|TUI-1|6E|1"].status, out["AK|TUI-1|6E|2"].status], ["UNKNOWN", "UNKNOWN"]);
-  await searchBaggage(e, null as any, T, ["AK|TUI-1|6E|1", "AK|TUI-1|6E|2"], PAX, ON, x.d);
-  assert.equal(x.calls.length, 2);
+  assert.deepEqual([out["AK|TUI-1|6E|1"], out["AK|TUI-1|6E|2"]], [{ status: "UNKNOWN", retry: true }, { status: "UNKNOWN" }]);
+  fail = false;
+  const again = await searchBaggage(e, null as any, T, ["AK|TUI-1|6E|1", "AK|TUI-1|6E|2"], PAX, ON, x.d);
+  assert.equal(x.calls.length, 3);   // only the failed one was asked again
+  assert.equal(again["AK|TUI-1|6E|1"].status, "CONFIRMED");
+  assert.equal(again["AK|TUI-1|6E|2"].source, "CACHE");
   // Unknown answers are never stored under the fare product.
-  assert.ok(![...e.FARE_CACHE_KV.store.keys()].some((k) => k.startsWith("ssrbag:p:")));
+  assert.equal([...e.FARE_CACHE_KV.store.keys()].filter((k) => k.startsWith("ssrbag:p:")).length, 1);   // the confirmed one only
 });
 
 test("AKB-SPCL fares and special-return halves are asked like any other fare (own Index and OrderID)", async () => {

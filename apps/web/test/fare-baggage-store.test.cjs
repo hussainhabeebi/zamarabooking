@@ -49,6 +49,22 @@ test('failures leave the page as it is; BUSY may be asked again later', async ()
   assert.equal(n, 2);
 });
 
+test('a failed call or EXPIRED is asked once more after a few seconds, never twice', async () => {
+  const seen = [];
+  let n = 0;
+  const f = async (url, init) => {
+    const ids = JSON.parse(init.body).fareIds; seen.push(...ids); n++;
+    if (n === 1) return ok({ 'AK|t|6E|1': { status: 'UNKNOWN', retry: true }, 'AK|t|6E|2': { status: 'EXPIRED' }, 'AK|t|6E|3': { status: 'UNKNOWN' } });
+    return ok(Object.fromEntries(ids.map((id) => [id, id === 'AK|t|6E|1' ? { status: 'CONFIRMED', baggage: { checked: 'No check-in bag', cabin: '7 kg', checkedStatus: 'NONE', cabinStatus: 'INCLUDED' } } : { status: 'EXPIRED' }])));
+  };
+  for (const i of [1, 2, 3]) store.requestBaggage(`AK|t|6E|${i}`, PAX, f);
+  await new Promise((r) => setTimeout(r, store.RETRY_AFTER_MS + 400));
+  assert.deepEqual(seen.sort(), ['AK|t|6E|1', 'AK|t|6E|1', 'AK|t|6E|2', 'AK|t|6E|2', 'AK|t|6E|3']);   // Akbar's own UNKNOWN: not again
+  assert.equal(store.baggageFor('AK|t|6E|1').baggage.cabin, '7 kg');
+  await new Promise((r) => setTimeout(r, store.RETRY_AFTER_MS + 400));
+  assert.equal(seen.length, 5);   // the second EXPIRED is not retried
+});
+
 test('the results page asks only for Akbar fares without confirmed baggage, and only the first cards automatically', () => {
   const src = fs.readFileSync(path.resolve(__dirname, '../app/search/page.tsx'), 'utf8');
   assert.match(src, /autoBaggage=\{i < 6\}/);

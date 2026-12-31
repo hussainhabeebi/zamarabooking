@@ -13,6 +13,9 @@
 //                             passenger types) for a few hours — never across fare options or flights
 //   account-wide limit        at most `perMinute` SSR calls a minute for the tenant (Durable Object);
 //                             over it → BUSY (nothing queued, the page keeps "Allowance not confirmed")
+//   one retry                 a failed call (timeout / error) → UNKNOWN with retry: true, not cached; the
+//                             page asks once more for that fare (also after EXPIRED, which a search that
+//                             is still being saved can give), never more
 //   small and short           at most `maxPerRequest` fares per call, `concurrency` at a time, a short
 //                             timeout; any failure → UNKNOWN, never an error for the page
 //
@@ -87,6 +90,7 @@ export interface FareBaggage {
   child?: StructuredBaggage;
   infant?: StructuredBaggage;
   segments?: { airline: string; checked: string; cabin: string; checkedStatus: string; cabinStatus: string }[];
+  retry?: boolean;   // the call failed (timeout / error): the page may ask once more
 }
 
 const known = (b?: { checkedStatus?: string; cabinStatus?: string }) =>
@@ -151,10 +155,12 @@ export async function searchBaggage(env: Env, db: Db, tenantId: string, fareIds:
         const carriers = ((t.fare.raw ?? {}) as { carriers?: string[] }).carriers ?? [t.fare.airline];
         result = shape(akbarSsrBaggage(data, { carriers, index: t.index }));
       } catch {
-        result = { status: "UNKNOWN" };
+        // Timeout / error: not Akbar's answer, so not remembered; the page may ask once more.
+        out[t.id] = { status: "UNKNOWN", retry: true };
+        continue;
       }
       out[t.id] = result;
-      // Remember the answer for this exact fare while the search lives (also UNKNOWN: not asked again);
+      // Remember Akbar's answer for this exact fare while the search lives (also UNKNOWN: not asked again);
       // confirmed allowances also for the fare product.
       await env.FARE_CACHE_KV.put(t.exactKey, JSON.stringify(result), { expirationTtl: 30 * 60 }).catch(() => {});
       if (result.status === "CONFIRMED" && settings.productCacheHours > 0) {
